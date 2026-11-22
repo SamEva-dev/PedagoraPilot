@@ -1,35 +1,62 @@
-using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Domain.Catalog;
-using PedagoraPilot.Domain.Learning;
 
 namespace PedagoraPilot.Application.Catalog.Referentials;
 
 /// <summary>
-/// QA41: protection minimale contre la publication d'un référentiel sanitaire vide.
-/// La présence des 11 compétences ne constitue PAS, à elle seule, une homologation
-/// réglementaire. Les blocs, modules, stages et évaluations restent à contrôler.
+/// Publication-only guard. Editing Draft JSON remains progressive and permissive.
+/// The DEA structure JSON, not the independent generic competency definitions, is authoritative.
 /// </summary>
 internal static class DeaReferentialPublicationGuard
 {
     internal static async Task EnsureCanPublishAsync(
-        TrainingProgram program,
-        Guid referentialVersionId,
+        TrainingProgram program, Guid versionId,
         IProgramFamilyRepository families,
-        ICompetencyDefinitionRepository competencies,
+        IDeaReferentialStructureRepository structures,
         CancellationToken ct)
     {
-        var emergencyFamily = await families.GetByCodeAsync("EMERGENCY_MEDICAL", false, ct);
-        if (emergencyFamily is null || program.FamilyId != emergencyFamily.Id)
-            return;
+        var family = await families.GetByCodeAsync("EMERGENCY_MEDICAL", false, ct);
+        if (family is null || program.FamilyId != family.Id) return;
 
-        // Ce contrôle s'applique uniquement à la famille Transport sanitaire.
-        // Les familles ECSR et FIRST_AID ne changent pas de comportement.
-        var professionalCount = await competencies.Query(false)
-            .CountAsync(c => c.ReferentialVersionId == referentialVersionId
-                && c.Active && c.Kind == CompetencyKind.Professional, ct);
-        if (professionalCount < 11)
-            throw new ConflictApplicationException(ErrorKeys.DeaReferentialCompetenciesIncomplete);
+        var saved = await structures.ByVersionAsync(versionId, false, ct);
+        if (saved is null || string.IsNullOrWhiteSpace(saved.ContentJson))
+            throw new ConflictApplicationException("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
+
+        JsonDocument document;
+        try { document = JsonDocument.Parse(saved.ContentJson); }
+        catch (JsonException) { throw new ConflictApplicationException("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE"); }
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !HasCount(root, "blocks", 5)
+                || !HasCount(root, "competencies", 11)
+                || !HasCount(root, "modules", 10)
+                || !HasCount(root, "assessmentByBlock", 5)
+                || !HasCount(root, "stages", 3))
+                throw new ConflictApplicationException("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
+
+            // Existing structural validators enforce unique IDs, relationships and hour totals.
+            // Keep this as an additional publication gate, not a replacement for Draft validation.
+            try { DeaStructureValidation.Validate(root); }
+            catch (ConflictApplicationException)
+            {
+                throw new ConflictApplicationException("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
+            }
+
+            // A fully populated set of modules/stages and the validated totals are prerequisites.
+            // Regulatory approval of the content remains a separate manual control.
+            var competencyNumbers = root.GetProperty("competencies").EnumerateArray()
+                .Select(x => x.GetProperty("number").GetInt32()).ToHashSet();
+            if (competencyNumbers.Count != 11 || !Enumerable.Range(1, 11).All(competencyNumbers.Contains))
+                throw new ConflictApplicationException("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
+        }
     }
+
+    private static bool HasCount(JsonElement root, string name, int count) =>
+        root.TryGetProperty(name, out var items)
+        && items.ValueKind == JsonValueKind.Array
+        && items.GetArrayLength() == count;
 }
