@@ -23,4 +23,9 @@ public sealed class ReferentialsController(IMediator mediator) : ControllerBase
 
     [HttpPost("api/v1/referential-versions/{versionId:guid}/publish"), HasPermission(PedagoraPilotPermissionCodes.Referentials.Publish)]
     public Task<ReferentialVersionDto> Publish(Guid versionId, CancellationToken ct) => mediator.Send(new PublishReferentialVersionCommand(versionId), ct);
+    // Administrative remediation only. Never exposed in the ordinary referential editor.
+    [HttpPost("api/v1/admin/referential-versions/{versionId:guid}/archive"), HasPermission(PedagoraPilotPermissionCodes.Referentials.Publish)]
+    public Task<ReferentialVersionDto> ArchiveAdministrative(Guid versionId, [FromBody] ArchiveReferentialVersionRequest request, CancellationToken ct)
+        => mediator.Send(new ArchiveReferentialVersionCommand(versionId, request.ExpectedVersionLabel, request.Reason, request.EffectiveTo), ct);
+
 }
