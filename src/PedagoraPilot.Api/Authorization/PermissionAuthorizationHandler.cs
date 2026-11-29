@@ -14,21 +14,8 @@ public sealed class PermissionAuthorizationHandler : AuthorizationHandler<Permis
     }
     protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, PermissionRequirement requirement)
     {
-        var granted = _currentUser.HasPermission(requirement.Permission);
-
-        _logger.LogInformation(
-                "AUTH-DIAG: Authenticated={Authenticated}, AuthType={AuthType}, Permission={Permission}, Granted={Granted}",
-                context.User.Identity?.IsAuthenticated ?? false,
-                context.User.Identity?.AuthenticationType ?? "none",
-                requirement.Permission,
-                _currentUser.HasPermission(requirement.Permission));
-
-        if (granted)
-        {
-            context.Succeed(requirement);
-        }
-
-        if (_currentUser.IsAuthenticated && _currentUser.HasPermission(requirement.Permission))
+        if (context.User.Identity?.IsAuthenticated == true && _currentUser.IsAuthenticated &&
+            _currentUser.HasPermission(requirement.Permission))
             context.Succeed(requirement);
         return Task.CompletedTask;
     }

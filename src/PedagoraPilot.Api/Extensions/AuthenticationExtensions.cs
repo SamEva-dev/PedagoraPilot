@@ -1,3 +1,4 @@
+using Itech.Security.AuthGate;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
@@ -53,12 +54,26 @@ public static class AuthenticationExtensions
             })
             .AddJwtBearer();
 
+        // The shared implementation is opt-in. The legacy JWT scheme remains the default.
+        if (PedagoraSharedOidc.Enabled(configuration))
+        {
+            var settings = PedagoraSharedOidc.GetSettings(configuration);
+            if (string.Equals(settings.Audience, authGate.Audience, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("OIDC and legacy audiences must be distinct.");
+            services.AddAuthentication().AddAuthGateOidc("AuthGateOidc", settings);
+            // Configure AFTER AddAuthGateOidc: preserve its OnTokenValidated live session check.
+            services.Configure<JwtBearerOptions>("AuthGateOidc", options =>
+                options.Events.OnMessageReceived = context => PedagoraSharedOidc.ReadHubCredential(context, configuration));
+        }
         // OIDC is an opt-in, identity-only scheme. Legacy JWT remains the default.
         // No organization, role, or business permission is derived from the OIDC token.
-        if (configuration.GetValue<bool>("OidcApi:Enabled"))
+        else if (configuration.GetValue<bool>("OidcApi:Enabled"))
         {
             var issuer = configuration["OidcApi:Issuer"];
             var audience = configuration["OidcApi:Audience"];
+            var settings = PedagoraSharedOidc.GetSettings(configuration);
+            if (string.Equals(settings.Audience, authGate.Audience, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("OIDC and legacy audiences must be distinct.");
             if (!Uri.TryCreate(issuer, UriKind.Absolute, out var issuerUri) ||
                 issuerUri.Scheme != Uri.UriSchemeHttps ||
                 string.IsNullOrWhiteSpace(audience))
@@ -74,14 +89,11 @@ public static class AuthenticationExtensions
                     options.SaveToken = false;
                     options.Events = new JwtBearerEvents
                     {
-                        OnMessageReceived = context =>
+                        OnMessageReceived = context => PedagoraSharedOidc.ReadHubCredential(context, configuration),
+                        OnTokenValidated = context =>
                         {
-                            var hubPath = configuration["Realtime:HubPath"] ?? "/hubs/notifications";
-                            if (context.HttpContext.Request.Path.StartsWithSegments(hubPath, StringComparison.OrdinalIgnoreCase))
-                            {
-                                var token = context.Request.Query["access_token"].ToString();
-                                if (!string.IsNullOrWhiteSpace(token)) context.Token = token;
-                            }
+                            if (context.Principal is null || AuthGateTokenContext.Resolve(context.Principal, settings) is null)
+                                context.Fail("Invalid OIDC client binding.");
                             return Task.CompletedTask;
                         }
                     };

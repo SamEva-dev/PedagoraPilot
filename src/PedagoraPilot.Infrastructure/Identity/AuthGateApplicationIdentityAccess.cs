@@ -1,21 +1,16 @@
 using System.Net.Http.Json;
+using Itech.Security.AuthGate;
 using Microsoft.Extensions.Configuration;
 using PedagoraPilot.Application.Abstractions.Identity;
 
 namespace PedagoraPilot.Infrastructure.Identity;
 
-public sealed class AuthGateApplicationIdentityAccess(IHttpClientFactory httpClientFactory, IConfiguration configuration) : IApplicationIdentityAccess
+public sealed class AuthGateApplicationIdentityAccess(IHttpClientFactory httpClientFactory,
+    IConfiguration configuration, AuthGateServiceClient sharedClient) : IApplicationIdentityAccess
 {
     public async Task<bool> ExistingActiveIdentityAsync(string email, CancellationToken cancellationToken = default)
     {
-        var baseUrl = configuration["AuthGate:BaseUrl"]?.TrimEnd('/') ?? throw new InvalidOperationException("AuthGate:BaseUrl is required.");
-        var apiKey = configuration["AuthGate:InternalApplicationAccessApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey)) throw new InvalidOperationException("AuthGate:InternalApplicationAccessApiKey is required.");
-        using var message = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/internal/application-access/identity-status");
-        message.Headers.TryAddWithoutValidation("X-Internal-Api-Key", apiKey);
-        message.Content = JsonContent.Create(new { email });
-        var client = httpClientFactory.CreateClient("AuthGateInternalAccess");
-        using var response = await client.SendAsync(message, cancellationToken);
+        using var response = await SendAsync("identity-status", HttpMethod.Post, new { email }, cancellationToken);
         response.EnsureSuccessStatusCode();
         var result = await response.Content.ReadFromJsonAsync<IdentityStatusResponse>(cancellationToken: cancellationToken);
         return result?.ExistingActiveIdentity ?? throw new InvalidOperationException("Invalid identity status response.");
@@ -24,12 +19,7 @@ public sealed class AuthGateApplicationIdentityAccess(IHttpClientFactory httpCli
 
     public async Task<EnsureApplicationIdentityResult> EnsureAsync(EnsureApplicationIdentityRequest request, CancellationToken cancellationToken = default)
     {
-        var baseUrl = configuration["AuthGate:BaseUrl"]?.TrimEnd('/') ?? throw new InvalidOperationException("AuthGate:BaseUrl is required.");
-        var apiKey = configuration["AuthGate:InternalApplicationAccessApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey)) throw new InvalidOperationException("AuthGate:InternalApplicationAccessApiKey is required.");
-        using var message = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/internal/application-access/ensure");
-        message.Headers.TryAddWithoutValidation("X-Internal-Api-Key", apiKey);
-        message.Content = JsonContent.Create(new
+        using var response = await SendAsync("ensure", HttpMethod.Post, new
         {
             appId = "pedagora-pilot-web",
             request.OrganizationId,
@@ -38,18 +28,13 @@ public sealed class AuthGateApplicationIdentityAccess(IHttpClientFactory httpCli
             request.LastName,
             role = request.Role,
             initialPassword = request.InitialPassword,
-            // The invitation holder just selected their own password; this is not a temporary password.
             requirePasswordChange = false,
             request.EmailConfirmed,
             expectedOidcSubject = request.ExpectedOidcSubject,
             reactivateRevokedMembership = request.ReactivateRevokedMembership
-        });
-        var client = httpClientFactory.CreateClient("AuthGateInternalAccess");
-        using var response = await client.SendAsync(message, cancellationToken);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"AuthGate application access provisioning failed ({(int)response.StatusCode}): {body}");
-        var dto = System.Text.Json.JsonSerializer.Deserialize<Response>(body, new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+        }, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        var dto = await response.Content.ReadFromJsonAsync<Response>(cancellationToken: cancellationToken)
             ?? throw new InvalidOperationException("Invalid AuthGate provisioning response.");
         return new EnsureApplicationIdentityResult(dto.UserId, dto.ExistingIdentity, dto.AccessActive);
     }
@@ -57,23 +42,33 @@ public sealed class AuthGateApplicationIdentityAccess(IHttpClientFactory httpCli
 
     public async Task SetRoleAsync(SetApplicationRoleRequest request, CancellationToken cancellationToken = default)
     {
-        var baseUrl = configuration["AuthGate:BaseUrl"]?.TrimEnd('/') ?? throw new InvalidOperationException("AuthGate:BaseUrl is required.");
-        var apiKey = configuration["AuthGate:InternalApplicationAccessApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey)) throw new InvalidOperationException("AuthGate:InternalApplicationAccessApiKey is required.");
-        using var message = new HttpRequestMessage(HttpMethod.Put, baseUrl + "/internal/application-access/role");
-        message.Headers.TryAddWithoutValidation("X-Internal-Api-Key", apiKey);
-        message.Content = JsonContent.Create(new
+        using var response = await SendAsync("role", HttpMethod.Put, new
         {
             appId = "pedagora-pilot-web",
             request.OrganizationId,
             request.UserId,
             role = request.Role
-        });
-        var client = httpClientFactory.CreateClient("AuthGateInternalAccess");
-        using var response = await client.SendAsync(message, cancellationToken);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"AuthGate application role update failed ({(int)response.StatusCode}): {body}");
+        }, cancellationToken);
+        response.EnsureSuccessStatusCode();
     }
 
+    private async Task<HttpResponseMessage> SendAsync(string operation, HttpMethod method, object payload, CancellationToken ct)
+    {
+        var apiKey = configuration["AuthGate:InternalApplicationAccessApiKey"];
+        if (string.IsNullOrWhiteSpace(apiKey)) throw new InvalidOperationException("AuthGate:InternalApplicationAccessApiKey is required.");
+        if (configuration.GetValue<bool>("AuthGate:UseSharedInternalAccess"))
+        {
+            var authority = configuration["AuthGate:InternalAccessAuthority"];
+            if (!Uri.TryCreate(authority, UriKind.Absolute, out var uri))
+                throw new InvalidOperationException("AuthGate:InternalAccessAuthority is required.");
+            // Fixed operation and application payload; no retry or fallback on failure.
+            return await sharedClient.SendInternalKeyAsync(uri, operation, apiKey, method, payload, cancellationToken: ct);
+        }
+        var baseUrl = configuration["AuthGate:BaseUrl"]?.TrimEnd('/') ?? throw new InvalidOperationException("AuthGate:BaseUrl is required.");
+        using var message = new HttpRequestMessage(method, baseUrl + "/internal/application-access/" + operation);
+        message.Headers.TryAddWithoutValidation("X-Internal-Api-Key", apiKey);
+        message.Content = JsonContent.Create(payload);
+        using var client = httpClientFactory.CreateClient("AuthGateInternalAccess");
+        return await client.SendAsync(message, ct);
+    }
 }

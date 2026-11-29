@@ -27,15 +27,16 @@ public sealed class HttpCurrentUser : ICurrentUser
         !IsPlatformAdministrator
         && ((User.Identity?.AuthenticationType == "AuthGateOidcBusiness"
                 && ContextualScopes.All(scope => scope.Level != ContextualScopeLevel.Organization))
-            || (ContextualScopes.Count > 0
+            || (Permissions.Any(p => p.StartsWith(ScopePrefix, StringComparison.OrdinalIgnoreCase))
                 && ContextualScopes.All(scope => scope.Level != ContextualScopeLevel.Organization)));
 
-    public bool HasPermission(string permission) => Permissions.Contains(permission) || IsPlatformAdministrator;
+    public bool HasPermission(string permission) => IsAuthenticated && (Permissions.Contains(permission) || IsPlatformAdministrator);
 
     public bool IsPlatformAdministrator
     {
         get
         {
+            if (!IsAuthenticated || User.Identity?.AuthenticationType == "AuthGateOidcBusiness") return false;
             if (string.Equals(User.FindFirst(AuthGateClaimNames.PlatformAdmin)?.Value, "true", StringComparison.OrdinalIgnoreCase))
                 return true;
             return Roles.Any(role => role.Equals("PlatformAdministrator", StringComparison.OrdinalIgnoreCase) || role.Equals("PlatformAdmin", StringComparison.OrdinalIgnoreCase) || role.Equals("SuperAdmin", StringComparison.OrdinalIgnoreCase));
@@ -103,14 +104,14 @@ public sealed class HttpCurrentUser : ICurrentUser
 
     private Guid? TryReadGuid(params string[] claimTypes)
     {
-        foreach (var claimType in claimTypes)
+        Guid? result = null;
+        foreach (var claim in User.Claims.Where(c => claimTypes.Contains(c.Type, StringComparer.OrdinalIgnoreCase)))
         {
-            var raw = User.FindFirst(claimType)?.Value;
-            if (Guid.TryParse(raw, out var value))
-                return value;
+            if (!Guid.TryParse(claim.Value, out var value) || value == Guid.Empty ||
+                (result.HasValue && result.Value != value)) return null;
+            result = value;
         }
-
-        return null;
+        return result;
     }
 
     private HashSet<string> ReadValues(params string[] claimTypes)
@@ -154,32 +155,32 @@ public sealed class HttpCurrentUser : ICurrentUser
             if (!permission.StartsWith(ScopePrefix, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var parts = permission.Split(':', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var parts = permission.Split(':', StringSplitOptions.TrimEntries);
             var kind = parts[0][ScopePrefix.Length..].Trim().ToLowerInvariant();
             switch (kind)
             {
-                case "organization":
+                case "organization" when parts.Length == 1:
                     scopes.Add(new ContextualScopeAssignment(ContextualScopeLevel.Organization));
                     break;
-                case "site" when parts.Length == 2 && Guid.TryParse(parts[1], out var siteId):
+                case "site" when parts.Length == 2 && Guid.TryParse(parts[1], out var siteId) && siteId != Guid.Empty:
                     scopes.Add(new ContextualScopeAssignment(ContextualScopeLevel.Site, siteId));
                     break;
                 case "program" when parts.Length == 3
                     && Guid.TryParse(parts[1], out var programSiteId)
-                    && Guid.TryParse(parts[2], out var programId):
+                    && Guid.TryParse(parts[2], out var programId) && programSiteId != Guid.Empty && programId != Guid.Empty:
                     scopes.Add(new ContextualScopeAssignment(ContextualScopeLevel.Program, programSiteId, programId));
                     break;
                 case "cohort" when parts.Length == 4
                     && Guid.TryParse(parts[1], out var cohortSiteId)
                     && Guid.TryParse(parts[2], out var cohortProgramId)
-                    && Guid.TryParse(parts[3], out var cohortId):
+                    && Guid.TryParse(parts[3], out var cohortId) && cohortSiteId != Guid.Empty && cohortProgramId != Guid.Empty && cohortId != Guid.Empty:
                     scopes.Add(new ContextualScopeAssignment(ContextualScopeLevel.Cohort, cohortSiteId, cohortProgramId, cohortId));
                     break;
                 case "exam" when parts.Length == 5
                     && Guid.TryParse(parts[1], out var examSiteId)
                     && Guid.TryParse(parts[2], out var examProgramId)
                     && Guid.TryParse(parts[3], out var examCohortId)
-                    && Guid.TryParse(parts[4], out var examId):
+                    && Guid.TryParse(parts[4], out var examId) && examSiteId != Guid.Empty && examProgramId != Guid.Empty && examCohortId != Guid.Empty && examId != Guid.Empty:
                     scopes.Add(new ContextualScopeAssignment(ContextualScopeLevel.Exam, examSiteId, examProgramId, examCohortId, examId));
                     break;
             }

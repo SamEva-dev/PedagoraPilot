@@ -24,18 +24,69 @@ jobs:
           push: true
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/pedagora-api:sha-${{ github.sha }}
   deploy_staging:
+    if: ${{ vars.STAGING_DEPLOY_ENABLED == 'true' }}
     needs: build_push
     runs-on: ubuntu-latest
     environment: staging
     steps:
       - name: Deploy immutable staging image over SSH
         uses: appleboy/ssh-action@v1.2.0
+        env:
+          IMAGE_TAG: sha-${{ github.sha }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           port: ${{ secrets.VPS_PORT }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          command_timeout: 15m
+          envs: IMAGE_TAG,DOCKERHUB_USERNAME,DOCKERHUB_TOKEN
+          command_timeout: 30m
           script: |
             set -eu
-            /opt/pedagora/scripts/deploy-staging.sh api sha-${{ github.sha }}
+            ROOT=/opt/pedagora
+            ENV_FILE="$ROOT/env/.env"
+            COMPOSE_FILE="$ROOT/config/docker-compose.yml"
+            TAG_KEY=PEDAGORA_API_TAG
+            cd "$ROOT"
+            test -s "$ENV_FILE"
+            test -f "$COMPOSE_FILE"
+            # Serialize API/Web deployments sharing the same stack across repositories.
+            command -v flock >/dev/null
+            umask 077
+            exec 9>"$ROOT/env/.deploy.lock"
+            flock -w 900 9
+            case "$IMAGE_TAG" in ''|*[!a-zA-Z0-9_.-]*) echo 'Invalid image tag' >&2; exit 1;; esac
+            [ "${#IMAGE_TAG}" -le 128 ]
+            [ "$(grep -c "^$TAG_KEY=" "$ENV_FILE" || true)" -eq 1 ] || { echo "Expected exactly one $TAG_KEY in env file" >&2; exit 1; }
+            docker container inspect caddy --format '{{.State.Running}}' | grep -qx true
+            printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin >/dev/null
+            # Compose reads the candidate tag from the process environment before persistence.
+            export "$TAG_KEY=$IMAGE_TAG"
+            dc() { docker compose -p pedagora --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
+            dc config --quiet
+            dc config --services | grep -Fxq 'pedagora-api-staging'
+            dc pull pedagora-api-staging
+            # Preserve file permissions and a private copy of the previous configuration.
+            backup=$(mktemp "$ROOT/env/.deploy-backup.XXXXXXXX")
+            cp -p "$ENV_FILE" "$backup"
+            chmod 600 "$backup"
+            tmp=$(mktemp "$ROOT/env/.deploy-env.XXXXXXXX")
+            trap 'rm -f "$tmp"' EXIT
+            cp -p "$ENV_FILE" "$tmp"
+            sed -i "s|^$TAG_KEY=.*|$TAG_KEY=$IMAGE_TAG|" "$tmp"
+            mv "$tmp" "$ENV_FILE"
+            echo "Previous environment saved: $backup"
+            dc up -d --wait --wait-timeout 180 pedagora-db-staging
+            dc up -d --wait --wait-timeout 240 pedagora-api-staging
+            # Public HTTPS probe also verifies Caddy routing and TLS.
+            for attempt in $(seq 1 30); do
+              if curl --fail --silent --show-error --max-time 10 'https://pedagora.api.staging.locaguest.com/api/system/ready' >/dev/null; then
+                dc ps pedagora-api-staging
+                exit 0
+              fi
+              sleep 5
+            done
+            echo 'Staging readiness failed; inspect container and migration state before rollback.' >&2
+            dc ps pedagora-api-staging
+            exit 1

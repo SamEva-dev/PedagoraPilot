@@ -1,3 +1,4 @@
+using Itech.Security.AuthGate;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
@@ -18,7 +19,8 @@ namespace PedagoraPilot.Api.Controllers;
 [Authorize(AuthenticationSchemes = "AuthGateOidc")]
 public sealed class OidcInvitationRegistrationController(
     IConfiguration configuration,
-    IAccessInvitationProcessor invitations) : ControllerBase
+    IAccessInvitationProcessor invitations,
+    IHttpClientFactory clients) : ControllerBase
 {
     public sealed record AcceptRequest(string InvitationToken);
     private sealed record VerifiedIdentity(Guid Subject, string Audience, string Email);
@@ -35,7 +37,11 @@ public sealed class OidcInvitationRegistrationController(
 
         // No caller-provided email is trusted. Ask AuthGate for the verified email
         // using this API's signed, audience-bound OIDC access token.
-        var identity = await ReadVerifiedIdentityAsync(subject, cancellationToken);
+        VerifiedIdentity? identity;
+        try { identity = await ReadVerifiedIdentityAsync(subject, cancellationToken); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or InvalidOperationException or OperationCanceledException)
+        { identity = null; }
         if (identity is null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable,
                 new { code = "AUTHGATE_IDENTITY_VERIFICATION_UNAVAILABLE" });
@@ -77,6 +83,16 @@ public sealed class OidcInvitationRegistrationController(
         var token = rawBearer[7..].Trim();
         if (token.Length is 0 or > 16384) return null;
 
+        if (configuration.GetValue<bool>("OidcApi:UseSharedRegistrationTransport"))
+        {
+            var audience = configuration["OidcApi:Audience"];
+            if (string.IsNullOrWhiteSpace(audience)) return null;
+            var result = await AuthGateVerifiedIdentityClient.ResolveAsync(clients, issuerUri, token,
+                expectedSubject, audience, ct);
+            return result.State == AuthGateVerifiedIdentityState.Resolved && result.Email is not null
+                ? new VerifiedIdentity(expectedSubject, audience, result.Email) : null;
+        }
+
         var origin = issuerUri.GetLeftPart(UriPartial.Authority);
         var url = origin + "/api/oidc/registration/verified-identity";
         using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
@@ -84,23 +100,25 @@ public sealed class OidcInvitationRegistrationController(
         using var message = new HttpRequestMessage(HttpMethod.Get, url);
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(8));
+        using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, budget.Token);
         if (response.StatusCode != HttpStatusCode.OK ||
             response.Content.Headers.ContentType?.MediaType != "application/json" ||
             response.Content.Headers.ContentLength > 65536)
             return null;
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        await using var stream = await response.Content.ReadAsStreamAsync(budget.Token);
         using var buffer = new MemoryStream();
         var chunk = new byte[8192];
         while (true)
         {
-            var read = await stream.ReadAsync(chunk.AsMemory(), ct);
+            var read = await stream.ReadAsync(chunk.AsMemory(), budget.Token);
             if (read == 0) break;
             if (buffer.Length + read > 65536) return null;
             buffer.Write(chunk, 0, read);
         }
         buffer.Position = 0;
-        using var json = await JsonDocument.ParseAsync(buffer, cancellationToken: ct);
+        using var json = await JsonDocument.ParseAsync(buffer, cancellationToken: budget.Token);
         var root = json.RootElement;
         if (!root.TryGetProperty("subject", out var subjectNode) ||
             !Guid.TryParse(subjectNode.ToString(), out var returnedSubject) ||

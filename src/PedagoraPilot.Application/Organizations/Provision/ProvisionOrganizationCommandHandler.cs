@@ -20,7 +20,11 @@ public sealed class ProvisionOrganizationCommandHandler : IRequestHandler<Provis
         // Business idempotence in addition to HTTP Idempotency-Key protection.
         var existing = await _organizations.GetByOwnerUserIdAsync(request.ExternalUserId, isTracking: false, cancellationToken);
         if (existing is not null)
+        {
+            if (request.RequireNew)
+                throw new PedagoraPilot.Application.Common.Errors.ConflictApplicationException("REGISTRATION_STATE_CHANGED");
             return _mapper.Map<Organization, ProvisionOrganizationResponse>(existing);
+        }
         var code = await GenerateUniqueCodeAsync(cancellationToken);
         var organization = Organization.Provision(request.ExternalUserId, code, request.LegalName, request.CountryCode, request.Email, request.Phone);
         await _organizations.AddAsync(organization, cancellationToken);

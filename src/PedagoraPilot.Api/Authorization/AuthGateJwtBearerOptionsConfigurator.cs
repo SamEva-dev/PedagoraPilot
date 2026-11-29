@@ -1,3 +1,4 @@
+using PedagoraPilot.Api.Extensions;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -75,11 +76,8 @@ public sealed class AuthGateJwtBearerOptionsConfigurator(
                     }
                 }
 
-                if (string.IsNullOrWhiteSpace(context.Token) &&
-                    context.Request.Path.StartsWithSegments("/hubs/notifications"))
-                {
-                    context.Token = context.Request.Query["access_token"];
-                }
+                await PedagoraSharedOidc.ReadHubCredential(context, configuration);
+                if (context.Result is not null) return;
 
                 var rawToken = context.Token;
 

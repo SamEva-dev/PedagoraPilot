@@ -1,3 +1,4 @@
+using Itech.Security.AuthGate;
 using PedagoraPilot.Application.Signatures;
 using PedagoraPilot.Infrastructure.Signatures;
 using Amazon;
@@ -150,6 +151,7 @@ public static class DependencyInjection
         services.AddScoped<IBrandingRepository, BrandingRepository>();
         services.AddScoped<IOrganizationMemberRepository, OrganizationMemberRepository>();
         services.AddScoped<IAccessInvitationRepository, AccessInvitationRepository>();
+        services.AddAuthGateServiceClients();
         services.AddScoped<IApplicationIdentityAccess, AuthGateApplicationIdentityAccess>();
         services.AddScoped<IStudentMemberProvisioner, StudentMemberProvisioner>();
         services.AddHostedService<StudentMemberProjectionBackfillService>();

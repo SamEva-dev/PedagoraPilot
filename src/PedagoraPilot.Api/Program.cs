@@ -1,3 +1,4 @@
+using Itech.Security.AuthGate;
 using PedagoraPilot.Application.Branding;
 using Itech.Emailing.Persistence;
 using Itech.Emailing.Webhooks;
@@ -41,6 +42,7 @@ try
     builder.Host.UseSerilog((context, services, configuration) => configuration.ReadFrom.Configuration(context.Configuration).ReadFrom.Services(services).Enrich.FromLogContext());
     builder.Services.AddScoped<BrandingService>();
     builder.Services.AddControllers();
+    builder.Services.AddAuthGateRegistrationTransport();
     builder.Services.AddHttpClient("AuthGateOidcPermissions", client =>
     {
         client.Timeout = TimeSpan.FromSeconds(5);
@@ -68,6 +70,8 @@ try
         options.EnableDetailedErrors = builder.Environment.IsDevelopment();
         options.MaximumReceiveMessageSize = 64 * 1024;
     });
+    if (PedagoraSharedOidc.Enabled(builder.Configuration))
+        builder.Services.AddAuthGateLiveHubs();
     builder.Services.AddScoped<IRealtimeOutboxTransport, SignalROutboxTransport>();
     builder.Services.AddScoped<DomainRelay.Abstractions.INotificationHandler<RealtimeDomainEventNotification>, SignalRRealtimeNotificationHandler>();
     var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];

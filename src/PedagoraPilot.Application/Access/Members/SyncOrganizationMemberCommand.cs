@@ -12,7 +12,8 @@ public sealed record SyncOrganizationMemberCommand(
     string FirstName,
     string LastName,
     IReadOnlyCollection<string> Roles,
-    bool Active) : ICommand<ProvisionOrganizationMemberResponse>;
+    bool Active,
+    bool CreateOwnerOnly = false) : ICommand<ProvisionOrganizationMemberResponse>;
 
 public sealed class SyncOrganizationMemberCommandHandler(
     PedagoraPilot.Application.Abstractions.Persistence.IOrganizationRepository organizations,
@@ -23,7 +24,7 @@ public sealed class SyncOrganizationMemberCommandHandler(
     {
         if (request.OrganizationId == Guid.Empty || request.AuthGateUserId == Guid.Empty)
             throw new ArgumentException("OrganizationId and AuthGateUserId are required.");
-        _ = await organizations.GetByIdAsync(request.OrganizationId, false, ct)
+        var organization = await organizations.GetByIdAsync(request.OrganizationId, false, ct)
             ?? throw new PedagoraPilot.Application.Common.Errors.NotFoundApplicationException("ORGANIZATION_NOT_FOUND");
 
         // Check every role synchronization, including outbox retries and reactivation.
@@ -32,6 +33,16 @@ public sealed class SyncOrganizationMemberCommandHandler(
             throw new ConflictApplicationException(OrganizationRoleCompatibilityPolicy.ConflictKey);
 
         var member = await members.GetByAuthGateUserAsync(request.OrganizationId, request.AuthGateUserId, true, ct);
+        if (request.CreateOwnerOnly)
+        {
+            if (!request.Active || organization.OwnerUserId != request.AuthGateUserId ||
+                organization.Status is not (PedagoraPilot.Domain.Organizations.OrganizationStatus.Active or PedagoraPilot.Domain.Organizations.OrganizationStatus.Draft) ||
+                request.Roles.Count != 1 || !request.Roles.Contains(PedagoraPilot.Security.Contracts.PedagoraPilotRoleCodes.OrganizationAdministrator, StringComparer.Ordinal))
+                throw new ConflictApplicationException("REGISTRATION_STATE_CHANGED");
+            // A concurrent provisioning or an inactive membership must never be overwritten.
+            if (member is not null)
+                throw new ConflictApplicationException("REGISTRATION_STATE_CHANGED");
+        }
         if (member is null)
         {
             member = PedagoraPilot.Domain.Access.OrganizationMember.Create(

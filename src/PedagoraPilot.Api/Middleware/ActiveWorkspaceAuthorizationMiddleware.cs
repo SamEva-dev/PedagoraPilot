@@ -1,3 +1,4 @@
+using Itech.Security.AuthGate;
 using Microsoft.AspNetCore.Authorization;
 using System.Net;
 using System.Text.Json;
@@ -16,7 +17,7 @@ public sealed class ActiveWorkspaceAuthorizationMiddleware(RequestDelegate next)
 {
     public async Task InvokeAsync(HttpContext context, ICurrentUser current,
         IOrganizationMemberRepository members, IOrganizationRepository organizations,
-        IHttpClientFactory clients, IConfiguration configuration,
+        IHttpClientFactory clients, IConfiguration configuration, AuthGateServiceClient sharedClient,
         ILogger<ActiveWorkspaceAuthorizationMiddleware> logger)
     {
         var path = context.Request.Path;
@@ -76,7 +77,7 @@ public sealed class ActiveWorkspaceAuthorizationMiddleware(RequestDelegate next)
 
         // A legacy JWT can remain cryptographically valid after the identity
         // provider revokes the membership. Consult AuthGate on every request.
-        var upstream = await CheckAuthGateAsync(clients, configuration, userId, orgId, context.RequestAborted);
+        var upstream = await CheckAuthGateAsync(clients, configuration, sharedClient, userId, orgId, context.RequestAborted);
         if (upstream != MembershipState.Active)
         {
             await RejectAsync(context,
@@ -90,44 +91,44 @@ public sealed class ActiveWorkspaceAuthorizationMiddleware(RequestDelegate next)
     private enum MembershipState { Active, Revoked, Unavailable }
 
     private static async Task<MembershipState> CheckAuthGateAsync(IHttpClientFactory clients,
-        IConfiguration configuration, Guid subject, Guid organization, CancellationToken ct)
+        IConfiguration configuration, AuthGateServiceClient sharedClient, Guid subject, Guid organization, CancellationToken ct)
     {
         var key = configuration["AuthGate:InternalApplicationAccessApiKey"];
         var baseUrl = configuration["AuthGate:BaseUrl"];
         var appId = configuration["AuthGate:ClientId"];
-        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(appId) ||
-            !Uri.TryCreate(baseUrl, UriKind.Absolute, out var root) ||
-            (root.Scheme != Uri.UriSchemeHttps && root.Scheme != Uri.UriSchemeHttp) ||
-            !string.IsNullOrEmpty(root.UserInfo))
+        var useShared = configuration.GetValue<bool>("AuthGate:UseSharedInternalAccess");
+        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(appId))
             return MembershipState.Unavailable;
-
-        var endpoint = new Uri(root.ToString().TrimEnd('/') +
-            "/internal/application-access/membership-state?appId=" + Uri.EscapeDataString(appId) +
-            "&organizationId=" + organization.ToString("D") +
-            "&userId=" + subject.ToString("D"));
-        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
-        request.Headers.TryAddWithoutValidation("X-Internal-Api-Key", key);
+        var query = "?appId=" + Uri.EscapeDataString(appId) +
+            "&organizationId=" + organization.ToString("D") + "&userId=" + subject.ToString("D");
         try
         {
-            using var response = await clients.CreateClient("AuthGateMembershipState")
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            budget.CancelAfter(TimeSpan.FromSeconds(10));
+            using var response = useShared
+                ? await SendSharedAsync(sharedClient, configuration, key, query, budget.Token)
+                : await SendLegacyAsync(clients, baseUrl, key, query, budget.Token);
             if (response.StatusCode != HttpStatusCode.OK ||
                 response.Content.Headers.ContentLength is > 4096 ||
                 !string.Equals(response.Content.Headers.ContentType?.MediaType,
                     "application/json", StringComparison.OrdinalIgnoreCase))
                 return MembershipState.Unavailable;
 
-            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            await using var stream = await response.Content.ReadAsStreamAsync(budget.Token);
             using var limited = new MemoryStream();
             var buffer = new byte[1024];
             int read;
-            while ((read = await stream.ReadAsync(buffer.AsMemory(), ct)) > 0)
+            while ((read = await stream.ReadAsync(buffer.AsMemory(), budget.Token)) > 0)
             {
                 if (limited.Length + read > 4096) return MembershipState.Unavailable;
                 limited.Write(buffer, 0, read);
             }
             using var json = JsonDocument.Parse(limited.ToArray());
             var rootJson = json.RootElement;
+            if (rootJson.ValueKind != JsonValueKind.Object) return MembershipState.Unavailable;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var property in rootJson.EnumerateObject())
+                if (!names.Add(property.Name)) return MembershipState.Unavailable;
             if (!rootJson.TryGetProperty("appId", out var remoteApp) ||
                 !string.Equals(remoteApp.GetString(), appId, StringComparison.OrdinalIgnoreCase) ||
                 !rootJson.TryGetProperty("organizationId", out var remoteOrg) ||
@@ -144,10 +145,35 @@ public sealed class ActiveWorkspaceAuthorizationMiddleware(RequestDelegate next)
             };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or IOException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException or InvalidOperationException or ArgumentException)
         {
             return MembershipState.Unavailable;
         }
+    }
+
+    private static Task<HttpResponseMessage> SendSharedAsync(AuthGateServiceClient client, IConfiguration configuration,
+        string key, string query, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(configuration["AuthGate:InternalAccessAuthority"], UriKind.Absolute, out var authority))
+            throw new InvalidOperationException("AuthGate internal authority is required.");
+        return client.SendInternalKeyAsync(authority, "membership-state", key, HttpMethod.Get,
+            query: query, cancellationToken: ct);
+    }
+
+    private static async Task<HttpResponseMessage> SendLegacyAsync(IHttpClientFactory clients, string? baseUrl,
+        string key, string query, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var root) ||
+            (root.Scheme != Uri.UriSchemeHttps && root.Scheme != Uri.UriSchemeHttp) ||
+            !string.IsNullOrEmpty(root.UserInfo) || !string.IsNullOrEmpty(root.Query) || !string.IsNullOrEmpty(root.Fragment))
+            throw new InvalidOperationException("Invalid AuthGate membership authority.");
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            new Uri(root.ToString().TrimEnd('/') + "/internal/application-access/membership-state" + query));
+        request.Headers.TryAddWithoutValidation("X-Internal-Api-Key", key);
+        using var client = clients.CreateClient("AuthGateMembershipState");
+        // Buffer before disposing the factory client; local parser still enforces 4 KiB.
+        client.MaxResponseContentBufferSize = 4096;
+        return await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
     }
 
     private static Task RejectAsync(HttpContext context, int status, string code)

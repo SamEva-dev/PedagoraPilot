@@ -1,3 +1,6 @@
+using Itech.Security.AuthGate;
+using Microsoft.AspNetCore.Authentication;
+using PedagoraPilot.Api.Extensions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -22,6 +25,24 @@ internal static class OidcEffectivePermissionGateway
         IHttpClientFactory factory, Guid subject, string applicationCode,
         Guid? organizationId, CancellationToken ct)
     {
+        if (PedagoraSharedOidc.Enabled(config))
+        {
+            // The named scheme returns the original successful ticket, not the derived
+            // AuthGateOidcBusiness principal. No fallback on denial or outage.
+            var authentication = await context.AuthenticateAsync("AuthGateOidc");
+            var settings = PedagoraSharedOidc.GetSettings(config);
+            if (!authentication.Succeeded || authentication.Principal is null ||
+                AuthGateTokenContext.Resolve(authentication.Principal, settings)?.UserId != subject)
+                return Result.Forbidden;
+            var client = context.RequestServices.GetRequiredService<AuthGateAuthorizationClient>();
+            var result = await client.ResolvePermissionsAsync(authentication, settings,
+                applicationCode, organizationId, version: 1, cancellationToken: ct);
+            if (result.State == AuthGateAuthorizationState.Denied) return Result.Forbidden;
+            if (result.State != AuthGateAuthorizationState.Resolved || result.Value is null)
+                return Result.Unavailable;
+            return new Result(true, false, result.Value.Permissions.ToArray(),
+                result.Value.ExplicitAllowOverrides.ToArray(), result.Value.ContextualScopes.ToArray());
+        }
         var issuer = config["OidcApi:Issuer"];
         if (!Uri.TryCreate(issuer, UriKind.Absolute, out var authority) ||
             authority.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(authority.UserInfo) ||
@@ -58,8 +79,10 @@ internal static class OidcEffectivePermissionGateway
         try
         {
             // The named HttpClient is configured with AllowAutoRedirect=false.
-            var client = factory.CreateClient("AuthGateOidcPermissions");
-            using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            budget.CancelAfter(TimeSpan.FromSeconds(5));
+            using var client = factory.CreateClient("AuthGateOidcPermissions");
+            using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, budget.Token);
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized or HttpStatusCode.NotFound)
                 return Result.Forbidden;
             const int maximumResponseBytes = 64 * 1024;
@@ -71,11 +94,11 @@ internal static class OidcEffectivePermissionGateway
 
             // A chunked response need not declare Content-Length. Parse only after a
             // strict limit has been enforced on the bytes actually received.
-            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            await using var stream = await response.Content.ReadAsStreamAsync(budget.Token);
             using var bounded = new MemoryStream();
             var buffer = new byte[8192];
             int read;
-            while ((read = await stream.ReadAsync(buffer.AsMemory(), ct)) != 0)
+            while ((read = await stream.ReadAsync(buffer.AsMemory(), budget.Token)) != 0)
             {
                 if (bounded.Length + read > maximumResponseBytes) return Result.Unavailable;
                 bounded.Write(buffer, 0, read);
@@ -83,6 +106,11 @@ internal static class OidcEffectivePermissionGateway
             using var json = JsonDocument.Parse(bounded.ToArray(),
                 new JsonDocumentOptions { MaxDepth = 12 });
             var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                root.EnumerateObject().GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() != 1) ||
+                !root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number ||
+                !version.TryGetInt32(out var contractVersion) || contractVersion != 1)
+                return Result.Unavailable;
             if (!root.TryGetProperty("subject", out var incomingSubject) ||
                 !Guid.TryParse(incomingSubject.GetString(), out var returnedSubject) || returnedSubject != subject ||
                 !root.TryGetProperty("applicationCode", out var incomingApp) ||
@@ -103,7 +131,8 @@ internal static class OidcEffectivePermissionGateway
                 return Result.Unavailable;
             return new Result(true, false, permissions, explicitAllows, contextualScopes);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException or IOException)
         {
             return Result.Unavailable;
         }

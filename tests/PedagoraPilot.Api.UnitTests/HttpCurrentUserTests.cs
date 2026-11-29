@@ -88,6 +88,25 @@ public sealed class HttpCurrentUserTests
         current.CanViewCohort(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()).Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("pedagora.scope.organization:unexpected")]
+    [InlineData("pedagora.scope.site:00000000-0000-0000-0000-000000000000")]
+    [InlineData("pedagora.scope.site::invalid")]
+    public void Malformed_scope_never_grants_organization_access(string scope)
+    {
+        var current = Create(new Claim(AuthGateClaimNames.Permissions, scope));
+        current.HasContextualScopeRestrictions.Should().BeTrue();
+        current.CanViewSite(Guid.NewGuid()).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Conflicting_organization_claims_are_rejected()
+    {
+        var current = Create(new Claim("organization_id", Guid.NewGuid().ToString()),
+            new Claim("org_id", Guid.NewGuid().ToString()));
+        current.OrganizationId.Should().BeNull();
+    }
+
     private static HttpCurrentUser Create(params Claim[] claims)
     {
         var context = new DefaultHttpContext

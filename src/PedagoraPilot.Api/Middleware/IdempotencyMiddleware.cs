@@ -29,7 +29,13 @@ public sealed class IdempotencyMiddleware
             return;
         }
 
-        var key = context.Request.Headers[HeaderName].ToString().Trim();
+        var header = context.Request.Headers[HeaderName];
+        var key = header.ToString().Trim();
+        if (header.Count > 1)
+        {
+            await WriteErrorAsync(context, StatusCodes.Status400BadRequest, ErrorKeys.IdempotencyKeyConflict);
+            return;
+        }
         if (string.IsNullOrWhiteSpace(key))
         {
             if (!options.RequireForUnsafeMethods)
@@ -49,7 +55,7 @@ public sealed class IdempotencyMiddleware
         }
 
         context.Request.EnableBuffering();
-        var requestHash = await ComputeRequestHashAsync(context.Request, context.RequestAborted);
+        var requestHash = await ComputeRequestHashAsync(context, context.RequestAborted);
         var scope = BuildScope(context);
         var existing = await store.FindAsync(key, scope, isTracking: false, context.RequestAborted);
         if (existing is not null)
@@ -60,7 +66,7 @@ public sealed class IdempotencyMiddleware
                 return;
             }
 
-            if (existing.Status == "Completed" && existing.ResponseStatusCode.HasValue)
+            if (CanReplay(context) && existing.Status == "Completed" && existing.ResponseStatusCode.HasValue)
             {
                 context.Response.StatusCode = existing.ResponseStatusCode.Value;
                 if (!string.IsNullOrWhiteSpace(existing.ResponseContentType))
@@ -93,7 +99,7 @@ public sealed class IdempotencyMiddleware
         {
             // Concurrent request won the unique key race. Retry through the same semantics.
             var raced = await store.FindAsync(key, scope, isTracking: false, context.RequestAborted);
-            if (raced?.Status == "Completed" && raced.RequestHash == requestHash && raced.ResponseStatusCode.HasValue)
+            if (CanReplay(context) && raced?.Status == "Completed" && raced.RequestHash == requestHash && raced.ResponseStatusCode.HasValue)
             {
                 context.Response.StatusCode = raced.ResponseStatusCode.Value;
                 context.Response.ContentType = raced.ResponseContentType;
@@ -148,20 +154,31 @@ public sealed class IdempotencyMiddleware
     }
 
     private static bool ShouldApply(HttpContext context) => UnsafeMethods.Contains(context.Request.Method) && context.Request.Path.StartsWithSegments("/api") && !context.Request.Path.StartsWithSegments("/api/webhooks");
+    private static bool CanReplay(HttpContext context) =>
+        context.User.Identity?.IsAuthenticated == true &&
+        new PedagoraPilot.Api.Authorization.HttpCurrentUser(new HttpContextAccessor { HttpContext = context }).UserId.HasValue;
+
     private static string BuildScope(HttpContext context)
     {
-        var subject = context.User.FindFirst("sub")?.Value ?? "anonymous";
-        var organization = context.User.FindFirst("organization_id")?.Value ?? context.User.FindFirst("org_id")?.Value ?? "none";
-        return $"{subject}|{organization}|{context.Request.Method}|{context.Request.Path}";
+        var current = new PedagoraPilot.Api.Authorization.HttpCurrentUser(new HttpContextAccessor { HttpContext = context });
+        var identity = JsonSerializer.Serialize(new[] { current.UserId?.ToString("D") ?? "anonymous",
+            current.OrganizationId?.ToString("D") ?? "none", current.Application ?? "none",
+            context.User.Identity?.AuthenticationType ?? "none", context.Request.Method, context.Request.Path.Value ?? "" });
+        return "v2:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
     }
 
-    private static async Task<string> ComputeRequestHashAsync(HttpRequest request, CancellationToken cancellationToken)
+    private static async Task<string> ComputeRequestHashAsync(HttpContext context, CancellationToken cancellationToken)
     {
+        var request = context.Request;
         request.Body.Position = 0;
         using var sha = SHA256.Create();
         var hash = await sha.ComputeHashAsync(request.Body, cancellationToken);
         request.Body.Position = 0;
-        return Convert.ToHexString(hash).ToLowerInvariant();
+        var current = new PedagoraPilot.Api.Authorization.HttpCurrentUser(new HttpContextAccessor { HttpContext = context });
+        var material = JsonSerializer.Serialize(new { Body = Convert.ToHexString(hash), Query = request.QueryString.Value,
+            ContentType = request.ContentType, Roles = current.Roles.Order(StringComparer.OrdinalIgnoreCase),
+            Permissions = current.Permissions.Order(StringComparer.OrdinalIgnoreCase) });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material))).ToLowerInvariant();
     }
 
     private static Task WriteErrorAsync(HttpContext context, int statusCode, string code)

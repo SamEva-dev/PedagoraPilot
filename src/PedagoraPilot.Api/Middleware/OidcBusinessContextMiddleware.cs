@@ -129,6 +129,11 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
         };
         claims.AddRange(grants.Select(p => new Claim("permissions", p)));
         claims.AddRange(authority.ContextualScopes.Select(p => new Claim("permissions", p)));
+        // Preserve only the verified token identifier for the shared hub lease binding.
+        // It carries no business permission and must never be taken from query parameters.
+        if (isHub && configuration.GetValue<bool>("OidcApi:UseSharedAuthGate") &&
+            verified.Principal.FindFirst("jti") is { } tokenId)
+            claims.Add(new Claim("jti", tokenId.Value));
         context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "AuthGateOidcBusiness", "sub", "role"));
         await next(context);
     }
