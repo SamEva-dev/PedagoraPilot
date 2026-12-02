@@ -15,7 +15,8 @@ internal static class OidcEffectivePermissionGateway
         bool Denied,
         string[] Permissions,
         string[] ExplicitAllowOverrides,
-        string[] ContextualScopes)
+        string[] ContextualScopes,
+        bool SessionInvalid = false)
     {
         internal static Result Unavailable => new(false, false, [], [], []);
         internal static Result Forbidden => new(false, true, [], [], []);
@@ -43,12 +44,34 @@ internal static class OidcEffectivePermissionGateway
             return new Result(true, false, result.Value.Permissions.ToArray(),
                 result.Value.ExplicitAllowOverrides.ToArray(), result.Value.ContextualScopes.ToArray());
         }
-        var issuer = config["OidcApi:Issuer"];
+        return await ResolveHttpAsync(context, config, factory, subject, applicationCode,
+            organizationId, config["OidcApi:Issuer"], "api/oidc/permissions/effective" +
+            (organizationId.HasValue ? "?organizationId=" + organizationId.Value.ToString("D") : ""), ct);
+    }
+
+    internal static Task<Result> ResolveLegacyAsync(HttpContext context, IConfiguration config,
+        IHttpClientFactory factory, Guid subject, Guid organizationId, CancellationToken ct)
+        => ResolveHttpAsync(context, config, factory, subject, "pedagora-pilot", organizationId,
+            config["AuthGate:BaseUrl"], "api/auth/pedagora-pilot/permissions/effective", ct);
+
+    private static async Task<Result> ResolveHttpAsync(HttpContext context, IConfiguration config,
+        IHttpClientFactory factory, Guid subject, string applicationCode, Guid? organizationId,
+        string? issuer, string path, CancellationToken ct)
+    {
+        bool isLegacy = path.StartsWith("api/auth/", StringComparison.Ordinal);
+        Result Unavailable(string reason, int? upstreamStatus = null, string? errorKind = null)
+        {
+            if (isLegacy)
+                context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger("LegacyPermissionAuthority")
+                    .LogWarning("LEGACY_PERMISSION_AUTHORITY_UNAVAILABLE Reason={Reason} UpstreamStatus={UpstreamStatus} ErrorKind={ErrorKind} TraceId={TraceId}",
+                        reason, upstreamStatus, errorKind, context.TraceIdentifier);
+            return Result.Unavailable;
+        }
         if (!Uri.TryCreate(issuer, UriKind.Absolute, out var authority) ||
             authority.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(authority.UserInfo) ||
             !string.IsNullOrEmpty(authority.Query) ||
             !string.IsNullOrEmpty(authority.Fragment) || subject == Guid.Empty)
-            return Result.Unavailable;
+            return Unavailable("INVALID_AUTHORITY");
 
         var rawAuthorization = context.Request.Headers.Authorization.ToString();
         const string prefix = "Bearer ";
@@ -68,12 +91,10 @@ internal static class OidcEffectivePermissionGateway
         if (string.IsNullOrWhiteSpace(accessToken) || accessToken.Length > 16 * 1024)
             return Result.Forbidden;
         // Do not forward a bearer token to redirects or caller-supplied URLs.
-        var path = "api/oidc/permissions/effective" +
-            (organizationId.HasValue ? "?organizationId=" + organizationId.Value.ToString("D") : "");
-        var url = new Uri(authority, path);
+        var url = new Uri(isLegacy ? new Uri(authority.GetLeftPart(UriPartial.Authority) + "/") : authority, path);
         if (!string.Equals(url.GetLeftPart(UriPartial.Authority),
             authority.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
-            return Result.Unavailable;
+            return Unavailable("AUTHORITY_MISMATCH");
         using var message = new HttpRequestMessage(HttpMethod.Get, url);
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         try
@@ -83,6 +104,10 @@ internal static class OidcEffectivePermissionGateway
             budget.CancelAfter(TimeSpan.FromSeconds(5));
             using var client = factory.CreateClient("AuthGateOidcPermissions");
             using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, budget.Token);
+            if (response.StatusCode == HttpStatusCode.Unauthorized && path.StartsWith("api/auth/", StringComparison.Ordinal))
+                return Result.Forbidden with { SessionInvalid = true };
+            if (isLegacy && response.StatusCode == HttpStatusCode.NotFound)
+                return Unavailable("LEGACY_ENDPOINT_NOT_FOUND", (int)response.StatusCode);
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized or HttpStatusCode.NotFound)
                 return Result.Forbidden;
             const int maximumResponseBytes = 64 * 1024;
@@ -90,7 +115,7 @@ internal static class OidcEffectivePermissionGateway
                 response.Content.Headers.ContentLength is > maximumResponseBytes ||
                 !string.Equals(response.Content.Headers.ContentType?.MediaType,
                     "application/json", StringComparison.OrdinalIgnoreCase))
-                return Result.Unavailable;
+                return Unavailable("UPSTREAM_RESPONSE_INVALID", (int)response.StatusCode);
 
             // A chunked response need not declare Content-Length. Parse only after a
             // strict limit has been enforced on the bytes actually received.
@@ -100,7 +125,7 @@ internal static class OidcEffectivePermissionGateway
             int read;
             while ((read = await stream.ReadAsync(buffer.AsMemory(), budget.Token)) != 0)
             {
-                if (bounded.Length + read > maximumResponseBytes) return Result.Unavailable;
+                if (bounded.Length + read > maximumResponseBytes) return Unavailable("RESPONSE_TOO_LARGE");
                 bounded.Write(buffer, 0, read);
             }
             using var json = JsonDocument.Parse(bounded.ToArray(),
@@ -110,7 +135,7 @@ internal static class OidcEffectivePermissionGateway
                 root.EnumerateObject().GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() != 1) ||
                 !root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number ||
                 !version.TryGetInt32(out var contractVersion) || contractVersion != 1)
-                return Result.Unavailable;
+                return Unavailable("RESPONSE_CONTRACT_INVALID");
             if (!root.TryGetProperty("subject", out var incomingSubject) ||
                 !Guid.TryParse(incomingSubject.GetString(), out var returnedSubject) || returnedSubject != subject ||
                 !root.TryGetProperty("applicationCode", out var incomingApp) ||
@@ -120,7 +145,7 @@ internal static class OidcEffectivePermissionGateway
                 (organizationId.HasValue && (!Guid.TryParse(incomingOrg.GetString(), out var returnedOrg) ||
                     returnedOrg != organizationId.Value)) ||
                 !root.TryGetProperty("permissionsResolved", out var resolved) || resolved.ValueKind != JsonValueKind.True)
-                return Result.Unavailable;
+                return Unavailable("RESPONSE_CONTRACT_INVALID");
             var permissions = ReadCodes(root, "permissions");
             var explicitAllows = ReadCodes(root, "explicitAllowOverrides");
             // AuthGate emits these only from verified, active ProductScopeAssignments.
@@ -128,13 +153,14 @@ internal static class OidcEffectivePermissionGateway
             var contextualScopes = ReadCodes(root, "contextualScopes");
             // An override must be present in the effective permission list.
             if (explicitAllows.Except(permissions, StringComparer.OrdinalIgnoreCase).Any())
-                return Result.Unavailable;
+                return Unavailable("RESPONSE_CONTRACT_INVALID");
             return new Result(true, false, permissions, explicitAllows, contextualScopes);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException or IOException)
         {
-            return Result.Unavailable;
+            return Unavailable("TRANSPORT_OR_JSON_FAILURE", errorKind: ex is HttpRequestException httpError
+                ? httpError.HttpRequestError.ToString() : ex.GetType().Name);
         }
     }
 

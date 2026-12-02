@@ -25,7 +25,7 @@ public sealed class HttpCurrentUser : ICurrentUser
 
     public bool HasContextualScopeRestrictions =>
         !IsPlatformAdministrator
-        && ((User.Identity?.AuthenticationType == "AuthGateOidcBusiness"
+        && ((User.Identity?.AuthenticationType is ("AuthGateOidcBusiness" or "AuthGateLegacyBusiness")
                 && ContextualScopes.All(scope => scope.Level != ContextualScopeLevel.Organization))
             || (Permissions.Any(p => p.StartsWith(ScopePrefix, StringComparison.OrdinalIgnoreCase))
                 && ContextualScopes.All(scope => scope.Level != ContextualScopeLevel.Organization)));
@@ -36,7 +36,7 @@ public sealed class HttpCurrentUser : ICurrentUser
     {
         get
         {
-            if (!IsAuthenticated || User.Identity?.AuthenticationType == "AuthGateOidcBusiness") return false;
+            if (!IsAuthenticated || User.Identity?.AuthenticationType is ("AuthGateOidcBusiness" or "AuthGateLegacyBusiness")) return false;
             if (string.Equals(User.FindFirst(AuthGateClaimNames.PlatformAdmin)?.Value, "true", StringComparison.OrdinalIgnoreCase))
                 return true;
             return Roles.Any(role => role.Equals("PlatformAdministrator", StringComparison.OrdinalIgnoreCase) || role.Equals("PlatformAdmin", StringComparison.OrdinalIgnoreCase) || role.Equals("SuperAdmin", StringComparison.OrdinalIgnoreCase));
