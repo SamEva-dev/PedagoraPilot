@@ -19,7 +19,7 @@ public sealed class ProvisioningController : ControllerBase
     [ProducesResponseType(typeof(ProvisionOrganizationResponse), StatusCodes.Status200OK)]
     public async Task<ActionResult<ProvisionOrganizationResponse>> Provision([FromBody] ProvisionOrganizationRequest request, CancellationToken cancellationToken)
     {
-        var response = await _mediator.Send(new ProvisionOrganizationCommand(request.ExternalUserId, request.LegalName, request.CountryCode, request.Owner.FirstName, request.Owner.LastName, request.Owner.Email, request.Owner.Phone), cancellationToken);
+        var response = await _mediator.Send(new ProvisionOrganizationCommand(request.ExternalUserId, request.LegalName, request.CountryCode, request.Owner.FirstName, request.Owner.LastName, request.Owner.Email, request.Owner.Phone, InitializeOwnerProjection: true), cancellationToken);
         return Ok(response);
     }
 
