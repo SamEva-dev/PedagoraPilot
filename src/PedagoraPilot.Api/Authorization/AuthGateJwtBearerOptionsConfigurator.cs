@@ -21,6 +21,17 @@ public sealed class AuthGateJwtBearerOptionsConfigurator(
 {
     private readonly AuthGateOptions _authGate = authGateOptions.Value;
 
+    // An ambiguous or foreign audience must not be routed as an OIDC credential.
+    // This predicate does not validate tokens or produce an authenticated principal.
+    public static bool IsExclusiveOidcAudience(JwtSecurityToken token, string? oidcAudience, string? legacyAudience)
+    {
+        if (string.IsNullOrWhiteSpace(oidcAudience) ||
+            string.Equals(oidcAudience, legacyAudience, StringComparison.OrdinalIgnoreCase))
+            return false;
+        var audiences = token.Audiences.ToArray();
+        return audiences.Length == 1 && string.Equals(audiences[0], oidcAudience, StringComparison.Ordinal);
+    }
+
     public void Configure(JwtBearerOptions options) =>
         Configure(JwtBearerDefaults.AuthenticationScheme, options);
 
@@ -94,9 +105,19 @@ public sealed class AuthGateJwtBearerOptionsConfigurator(
                 string? kid = null;
                 try
                 {
-                    kid = new JwtSecurityTokenHandler()
-                        .ReadJwtToken(rawToken)
-                        .Header.Kid;
+                    var token = new JwtSecurityTokenHandler().ReadJwtToken(rawToken);
+                    // Routing hint ONLY: never trust unvalidated claims for authentication.
+                    // Keep the default Legacy scheme anonymous for OIDC credentials so the
+                    // dedicated OIDC business middleware performs full validation and builds
+                    // the server-authorized workspace principal. Do not forward the default
+                    // scheme to OIDC: that would bypass the middleware's anonymous guard.
+                    if (configuration.GetValue<bool>("OidcApi:Enabled") &&
+                        IsExclusiveOidcAudience(token, configuration["OidcApi:Audience"], _authGate.Audience))
+                    {
+                        context.NoResult();
+                        return;
+                    }
+                    kid = token.Header.Kid;
                 }
                 catch (Exception ex)
                 {
