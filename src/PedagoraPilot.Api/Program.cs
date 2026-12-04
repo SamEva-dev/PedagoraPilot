@@ -39,6 +39,7 @@ try
     Console.WriteLine(
         $"[T07] OIDC Audience = {builder.Configuration["OidcApi:Audience"]}");
     ConfigureSerilogFilePaths(builder);
+    await ObservabilitySchemaBootstrap.EnsureAsync(builder.Configuration);
     builder.Host.UseSerilog((context, services, configuration) => configuration.ReadFrom.Configuration(context.Configuration).ReadFrom.Services(services).Enrich.FromLogContext());
     builder.Services.AddScoped<BrandingService>();
     builder.Services.AddControllers();
@@ -54,7 +55,7 @@ try
     builder.Services.AddHttpClient("AuthGateAccess", client =>
     {
         client.Timeout = TimeSpan.FromSeconds(30);
-    });
+    }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
     builder.Services.AddOptions<ProductionReadinessOptions>().Bind(builder.Configuration.GetSection(ProductionReadinessOptions.SectionName)).ValidateOnStart();
     builder.Services.AddSingleton<IValidateOptions<ProductionReadinessOptions>, ProductionReadinessValidator>();
     builder.Services.AddHostedService<ProductionReadinessHostedService>();

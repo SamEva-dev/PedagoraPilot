@@ -437,6 +437,15 @@ public sealed class AccessController(
         using var request = new HttpRequestMessage(method, baseUrl + path);
         var authorization = Request.Headers["Authorization"].ToString();
         if (!string.IsNullOrWhiteSpace(authorization)) request.Headers.TryAddWithoutValidation("Authorization", authorization);
+        // Never forward the browser's workspace header. Use the context already
+        // authorized by the product middleware, and let AuthGate recheck membership.
+        if (User.Identity?.AuthenticationType == "AuthGateOidcBusiness")
+        {
+            if (current.OrganizationId is not Guid workspace || workspace == Guid.Empty)
+                return (System.Net.HttpStatusCode.Forbidden, false,
+                    "{\"code\":\"OIDC_WORKSPACE_REQUIRED\"}", "application/json");
+            request.Headers.Add("X-Workspace-Id", workspace.ToString("D"));
+        }
         if (body.HasValue) request.Content = new StringContent(body.Value.GetRawText(), Encoding.UTF8, "application/json");
         var client = httpClientFactory.CreateClient("AuthGateAccess");
         try
