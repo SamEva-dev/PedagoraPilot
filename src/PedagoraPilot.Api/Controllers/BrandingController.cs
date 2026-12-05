@@ -79,9 +79,12 @@ public sealed class PublicBrandingController(BrandingService branding) : Control
 {
     [HttpGet("{organizationId:guid}")]
     [AllowAnonymous]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> Get(Guid organizationId,CancellationToken ct)
     {
         var published=await branding.PublicAsync(organizationId,ct);
-        return published is null ? NotFound() : Ok(published);
+        // Missing public branding is a normal native-theme state. Do not distinguish
+        // unknown organizations from organizations without a published revision.
+        return published is null ? NoContent() : Ok(published);
     }
 }
