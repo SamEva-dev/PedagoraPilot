@@ -1,6 +1,11 @@
 namespace PedagoraPilot.Contracts.Catalog;
 public sealed record ProgramFamilyDto(Guid Id, string Code, string Name, string Icon, bool Active);
-public sealed record TrainingProgramDto(Guid Id, string Key, string Code, string Name, string FamilyCode, string Category, string Icon, string DescriptionKey, int DurationHours, string Status, IReadOnlyCollection<string> EnabledModules, IReadOnlyCollection<string> SiteKeys, string? ReferenceVersion, Guid? ResponsibleTrainerAuthGateUserId = null, string? ResponsibleTrainerDisplayName = null);
+public sealed record TrainingProgramDto(Guid Id, string Key, string Code, string Name, string FamilyCode, string Category, string Icon, string DescriptionKey, int DurationHours, string Status, IReadOnlyCollection<string> EnabledModules, IReadOnlyCollection<string> SiteKeys, string? ReferenceVersion, Guid? ResponsibleTrainerAuthGateUserId = null, string? ResponsibleTrainerDisplayName = null)
+{
+    // Read-only visibility metadata. Only a scoped catalogue response (or
+    // creation in that same unrestricted organization) may grant it.
+    public bool CanViewWithoutOffering { get; init; }
+}
 public sealed record ProgramOfferingDto(Guid Id, string Key, Guid SiteId, string SiteKey, Guid ProgramId, string ProgramKey, bool Active);
 public sealed record CreateProgramRequest(
     string FamilyCode,

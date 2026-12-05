@@ -46,7 +46,8 @@ public sealed class CreateProgramCommandHandler(
             version.Publish(DateTime.UtcNow);
         await versions.AddAsync(version, ct);
 
-        return ProgramDtoFactory.Create(p, family.Code, [], ReferentialVersionText.Display(version));
+        return ProgramDtoFactory.Create(p, family.Code, [], ReferentialVersionText.Display(version))
+            with { CanViewWithoutOffering = organizationId.HasValue && !current.HasContextualScopeRestrictions };
     }
 }
 

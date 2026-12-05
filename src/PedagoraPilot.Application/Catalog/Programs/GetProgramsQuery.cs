@@ -37,11 +37,22 @@ public sealed class GetProgramsQueryHandler(ITrainingProgramRepository programs,
         foreach (var p in ps)
         {
             var siteKeys = os.Where(x => x.ProgramId == p.Id).Select(x => ss.TryGetValue(x.SiteId, out var s) ? s.ExternalKey ?? s.Id.ToString() : x.SiteId.ToString()).ToArray();
-            if ((r.SiteId.HasValue || (effectiveOrganization.HasValue && !p.OrganizationId.HasValue)) && !os.Any(x => x.ProgramId == p.Id))
+            // Context-restricted users must follow an authorized active
+            // offering, even for programs owned by their organization.
+            // A tenant-wide user can prepare their own catalogue independently
+            // of any site. Global templates still need a local offering.
+            var requiresOffering = r.SiteId.HasValue || current.HasContextualScopeRestrictions
+                || (effectiveOrganization.HasValue && !p.OrganizationId.HasValue);
+            if (requiresOffering && siteKeys.Length == 0)
                 continue;
+            var canViewWithoutOffering = !r.SiteId.HasValue
+                && !current.HasContextualScopeRestrictions
+                && effectiveOrganization.HasValue
+                && p.OrganizationId == effectiveOrganization;
             var rid = rs.FirstOrDefault(x => x.ProgramId == p.Id)?.Id;
             var rv = rid.HasValue ? vs.FirstOrDefault(x => x.ReferentialId == rid.Value) : null;
-            result.Add(ProgramDtoFactory.Create(p, fs.GetValueOrDefault(p.FamilyId, "OTHER"), siteKeys, rv is null ? null : ReferentialVersionText.Display(rv), caps.GetValueOrDefault(p.Id, Array.Empty<string>())));
+            result.Add(ProgramDtoFactory.Create(p, fs.GetValueOrDefault(p.FamilyId, "OTHER"), siteKeys, rv is null ? null : ReferentialVersionText.Display(rv), caps.GetValueOrDefault(p.Id, Array.Empty<string>()))
+                with { CanViewWithoutOffering = canViewWithoutOffering });
         }
 
         return result;
