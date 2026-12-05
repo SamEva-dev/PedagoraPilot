@@ -40,6 +40,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             .Distinct()
             .CountAsync(ct);
 
+        var certification = await CertificationSummaryAsync(organizationId, cohortIds, ct);
         return new(
             organizationId,
             siteIds.Count,
@@ -48,8 +49,8 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             learners,
             await AttendanceRateAsync(organizationId, cohortIds, ct),
             await AverageProgressAsync(organizationId, cohortIds, ct),
-            await CertificationSuccessAsync(organizationId, cohortIds, ct),
-            0);
+            certification.Rate,
+            0) { CertificationDecisionCount = certification.DecisionCount };
     }
 
     public async Task<SiteDashboardDto?> GetSiteDashboardAsync(Guid siteId, Guid? organizationScope, CancellationToken ct = default)
@@ -76,7 +77,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             learners,
             await AttendanceRateAsync(site.OrganizationId, cohortIds, ct),
             await AverageProgressAsync(site.OrganizationId, cohortIds, ct),
-            await CertificationSuccessAsync(site.OrganizationId, cohortIds, ct));
+            (await CertificationSummaryAsync(site.OrganizationId, cohortIds, ct)).Rate);
     }
 
     public async Task<CohortDashboardDto?> GetCohortDashboardAsync(Guid cohortId, Guid? organizationScope, CancellationToken ct = default)
@@ -1125,26 +1126,26 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
         return cohortProgress.Count == 0 ? 0m : Math.Round(cohortProgress.Average(), 2);
     }
 
-    private async Task<decimal> CertificationSuccessAsync(
+    private async Task<(decimal Rate, int DecisionCount)> CertificationSummaryAsync(
         Guid organizationId,
         IReadOnlyCollection<PedagoraPilot.Domain.Identifiers.CohortId> cohortIds,
         CancellationToken ct)
     {
         if (cohortIds.Count == 0)
-            return 0m;
+            return (0m, 0);
         var enrollmentIds = await db.Enrollments.AsNoTracking()
             .Where(x => x.OrganizationId == organizationId && cohortIds.Contains(x.CohortId))
             .Select(x => x.Id)
             .ToListAsync(ct);
         if (enrollmentIds.Count == 0)
-            return 0m;
+            return (0m, 0);
 
         var decisions = await db.CertificationCandidates.AsNoTracking()
             .Where(x => enrollmentIds.Contains(x.EnrollmentId) && x.Decision != CertificationDecision.Pending)
             .Select(x => x.Decision)
             .ToListAsync(ct);
-        return decisions.Count == 0
+        return (decisions.Count == 0
             ? 0m
-            : Math.Round(decisions.Count(x => x == CertificationDecision.Obtained) * 100m / decisions.Count, 2);
+            : Math.Round(decisions.Count(x => x == CertificationDecision.Obtained) * 100m / decisions.Count, 2), decisions.Count);
     }
 }

@@ -1,5 +1,8 @@
 namespace PedagoraPilot.Contracts.Reporting;
-public sealed record OrganizationDashboardDto(Guid OrganizationId, int Sites, int ActivePrograms, int ActiveCohorts, int Learners, decimal AttendanceRate, decimal AverageProgressRate, decimal CertificationSuccessRate, int OpenAlerts);
+public sealed record OrganizationDashboardDto(Guid OrganizationId, int Sites, int ActivePrograms, int ActiveCohorts, int Learners, decimal AttendanceRate, decimal AverageProgressRate, decimal CertificationSuccessRate, int OpenAlerts)
+{
+    public int? CertificationDecisionCount { get; init; }
+}
 public sealed record SiteDashboardDto(Guid SiteId, string SiteName, int ActiveCohorts, int Learners, decimal AttendanceRate, decimal AverageProgressRate, decimal CertificationSuccessRate);
 public sealed record CohortDashboardDto(Guid CohortId, string CohortCode, string CohortName, int Learners, int PlannedMinutes, int DeliveredMinutes, int PresentMinutes, decimal AttendanceRate, decimal AverageCompetencyProgress, int WorkplacePeriodsCompleted, int CertificationEligible, int CertificationObtained, int OpenAlerts);
 public sealed record CohortDrivingObservationDto(Guid Id, Guid EnrollmentId, string LearnerDisplayName, DateTimeOffset EvaluatedAtUtc, string CompetencyCode, string Subject, string Positive, string Difficulty, string NextGoal);
