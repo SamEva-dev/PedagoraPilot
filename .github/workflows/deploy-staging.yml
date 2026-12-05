@@ -35,7 +35,80 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           port: ${{ secrets.VPS_PORT }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          command_timeout: 15m
+          command_timeout: 25m
           script: |
             set -eu
             /opt/pedagora/scripts/deploy-staging.sh api sha-${{ github.sha }}
+
+            # TECH-FIX-003: wait for the intended image, Docker health and public readiness.
+            SERVICE="pedagora-api-staging"
+            EXPECTED_TAG="sha-${{ github.sha }}"
+            EXPECTED_REPOSITORY="pedagora-api"
+            DEADLINE=$(( $(date +%s) + 300 ))
+            STABLE=0
+            PREVIOUS=""
+            LAST_REASON="not ready"
+
+            snapshot() {
+              timeout 10s docker inspect --type container --format '{{.Id}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}|{{.RestartCount}}|{{.Image}}' "$SERVICE" 2>/dev/null
+            }
+
+            public_ready() {
+              for url in "https://pedagora.api.staging.locaguest.com/api/system/ready" "https://auth.staging.locaguest.com/.well-known/openid-configuration"; do
+                code=$(curl --silent --show-error --connect-timeout 4 --max-time 8 --output /dev/null --write-out '%{http_code}' "$url" 2>/dev/null) || code=000
+                if [ "$code" != 200 ]; then
+                  LAST_REASON="public endpoint $url returned $code"
+                  return 1
+                fi
+              done
+            }
+
+            while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+              CURRENT=$(snapshot) || CURRENT=""
+              IFS='|' read -r CID IMAGE STATUS HEALTH RESTARTS IMAGE_ID <<EOF
+            $CURRENT
+            EOF
+              READY=0
+              case "$IMAGE" in
+                */"$EXPECTED_REPOSITORY:$EXPECTED_TAG"|"$EXPECTED_REPOSITORY:$EXPECTED_TAG")
+                  if [ "$STATUS" = running ] && [ "$HEALTH" = healthy ]; then
+                    TARGET_ID=$(timeout 10s docker image inspect --format '{{.Id}}' "$IMAGE" 2>/dev/null) || TARGET_ID=""
+                    if [ -n "$TARGET_ID" ] && [ "$IMAGE_ID" = "$TARGET_ID" ]; then
+                      if public_ready; then
+                        AFTER=$(snapshot) || AFTER=""
+                        if [ "$CURRENT" = "$AFTER" ]; then
+                          READY=1
+                        else
+                          LAST_REASON="container changed during readiness probes"
+                        fi
+                      fi
+                    else
+                      LAST_REASON="running image ID does not match local immutable tag"
+                    fi
+                  else
+                    LAST_REASON="container status=$STATUS health=$HEALTH"
+                  fi
+                  ;;
+                *) LAST_REASON="expected image tag not running" ;;
+              esac
+              if [ "$READY" = 1 ]; then
+                if [ "$CURRENT" != "$PREVIOUS" ]; then STABLE=0; fi
+                STABLE=$(( STABLE + 1 ))
+                PREVIOUS="$CURRENT"
+                echo "$(date -u +%FT%TZ) $SERVICE readiness $STABLE/3 ($EXPECTED_TAG)"
+                if [ "$STABLE" -ge 3 ] && [ "$(date +%s)" -lt "$DEADLINE" ]; then
+                  echo "$(date -u +%FT%TZ) DEPLOYMENT_READY service=$SERVICE image=$IMAGE container=$CID restarts=$RESTARTS"
+                  break
+                fi
+              else
+                STABLE=0
+                PREVIOUS=""
+                echo "$(date -u +%FT%TZ) $SERVICE waiting: $LAST_REASON"
+              fi
+              sleep 5
+            done
+            if [ "$STABLE" -lt 3 ] || [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "ERROR: readiness timeout for $SERVICE ($EXPECTED_TAG): $LAST_REASON" >&2
+              exit 1
+            fi
+
