@@ -25,7 +25,7 @@ public sealed class RoadReferentialInitializationTests
         Assert.Equal(skills, rows.Count(x => x.ParentId.HasValue));
         Assert.Equal(rows.Length, rows.Select(x => x.Code).Distinct().Count());
         Assert.All(rows, x => { Assert.Equal(id, x.ReferentialVersionId); Assert.True(x.Active); });
-        Assert.All(rows.Where(x => x.ParentId.HasValue), x => Assert.Contains(rows, p => p.Id == x.ParentId.Value && !p.ParentId.HasValue));
+        Assert.All(rows.Where(x => x.ParentId.HasValue), x => Assert.Contains(rows, p => x.ParentId.HasValue && p.Id == x.ParentId.Value && !p.ParentId.HasValue));
         Assert.Empty(rows.Select(x => x.Id).Intersect(other.Select(x => x.Id)));
     }
 }

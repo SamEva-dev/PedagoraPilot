@@ -273,7 +273,7 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         var rows = await db.CompetencyDefinitions.Where(x => x.ReferentialVersionId == draft.Id).ToArrayAsync();
         rows.Should().HaveCount(expectedRows);
         if (expectedRows > 0)
-            rows.Where(x => x.ParentId.HasValue).Should().OnlyContain(x => rows.Any(p => p.Id == x.ParentId.Value && !p.ParentId.HasValue));
+            rows.Where(x => x.ParentId.HasValue).Should().OnlyContain(x => rows.Any(p => x.ParentId.HasValue && p.Id == x.ParentId.Value && !p.ParentId.HasValue));
         var publish = new PublishReferentialVersionCommandHandler(refs, versions, programs, families,
             new DeaReferentialStructureRepository(db), competencies, owner);
         if (expectedRows == 0)
