@@ -32,7 +32,7 @@ public sealed class GetProgramsQueryHandler(ITrainingProgramRepository programs,
         if (current.HasContextualScopeRestrictions)
             os = os.Where(x => current.CanViewProgram(x.SiteId, x.ProgramId)).ToList();
         var rs = await refs.Query(false).ToListAsync(ct);
-        var vs = await versions.Query(false).Where(x => x.Status == Domain.Catalog.ReferentialVersionStatus.Active).OrderByDescending(x => x.EffectiveFrom).ToListAsync(ct);
+        var vs = await versions.Query(false).Where(x => (x.Status == Domain.Catalog.ReferentialVersionStatus.Active || x.Status == Domain.Catalog.ReferentialVersionStatus.Draft)).OrderByDescending(x => x.Status == Domain.Catalog.ReferentialVersionStatus.Active).ThenByDescending(x => x.EffectiveFrom).ToListAsync(ct);
         var result = new List<TrainingProgramDto>();
         foreach (var p in ps)
         {

@@ -6,6 +6,7 @@ using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Contracts.Catalog;
 using PedagoraPilot.Domain.Catalog;
+using PedagoraPilot.Application.Catalog.Referentials;
 
 namespace PedagoraPilot.Application.Catalog.Programs;
 public sealed class CreateProgramCommandHandler(
@@ -13,6 +14,7 @@ public sealed class CreateProgramCommandHandler(
     ITrainingProgramRepository programs,
     IReferentialRepository referentials,
     IReferentialVersionRepository versions,
+    ICompetencyDefinitionRepository competencies,
     ICurrentUser current) : IRequestHandler<CreateProgramCommand, TrainingProgramDto>
 {
     public async Task<TrainingProgramDto> Handle(CreateProgramCommand r, CancellationToken ct)
@@ -25,8 +27,8 @@ public sealed class CreateProgramCommandHandler(
         var p = TrainingProgram.Create(family.Id, r.Code, r.Name, r.DescriptionKey, r.Icon, r.DurationHours, r.EnabledModules, r.ExternalKey, organizationId);
         await programs.AddAsync(p, ct);
 
-        // A tenant-created formation must immediately own a usable referential version.
-        // Otherwise a cohort cannot be created because Cohort requires an active ReferentialVersion.
+        // A tenant-created formation must own its referential immediately.
+        // For road/DEA families publication is an explicit subsequent step.
         var referential = Referential.Create(p.Id, p.Code.Value, p.Name);
         await referentials.AddAsync(referential, ct);
         var (versionLabel, certificationCode) = ReferentialVersionText.Parse(r.ReferenceVersion);
@@ -39,10 +41,11 @@ public sealed class CreateProgramCommandHandler(
             0,
             0,
             p.Capabilities);
-        // QA41: une formation sanitaire ne doit pas publier automatiquement
-        // un référentiel vide. Le référentiel DEA sera alimenté et vérifié
-        // avant publication explicite par le responsable habilité.
-        if (!string.Equals(family.Code, "EMERGENCY_MEDICAL", StringComparison.OrdinalIgnoreCase))
+        // A recognised road certification gets a populated draft. Unknown curricula
+        // must be configured manually, not published as empty active versions.
+        if (RoadReferentialInitialization.RequiresReview(family.Code))
+            await RoadReferentialInitialization.SeedNewDraftAsync(version, family.Code, competencies, ct);
+        else if (!string.Equals(family.Code, "EMERGENCY_MEDICAL", StringComparison.OrdinalIgnoreCase))
             version.Publish(DateTime.UtcNow);
         await versions.AddAsync(version, ct);
 
@@ -57,6 +60,7 @@ public sealed class UpdateProgramCommandHandler(
     IProgramOfferingRepository offerings,
     IReferentialRepository referentials,
     IReferentialVersionRepository versions,
+    ICompetencyDefinitionRepository competencies,
     ICurrentUser current) : IRequestHandler<UpdateProgramCommand, TrainingProgramDto>
 {
     public async Task<TrainingProgramDto> Handle(UpdateProgramCommand r, CancellationToken ct)
@@ -73,33 +77,36 @@ public sealed class UpdateProgramCommandHandler(
         string? displayVersion = null;
         if (referential is not null)
         {
-            var active = await versions.Query(true)
-                .Where(x => x.ReferentialId == referential.Id && x.Status == ReferentialVersionStatus.Active)
-                .OrderByDescending(x => x.EffectiveFrom)
-                .FirstOrDefaultAsync(ct);
+            var existing = await versions.Query(true)
+                .Where(x => x.ReferentialId == referential.Id)
+                .OrderByDescending(x => x.EffectiveFrom).ToListAsync(ct);
+            var active = existing.FirstOrDefault(x => x.Status == ReferentialVersionStatus.Active);
             var (versionLabel, certificationCode) = ReferentialVersionText.Parse(r.ReferenceVersion);
+            var selected = existing.FirstOrDefault(x =>
+                string.Equals(ReferentialVersionText.Display(x), r.ReferenceVersion?.Trim(), StringComparison.OrdinalIgnoreCase)
+                || ReferentialVersionText.Equals(x, versionLabel, certificationCode));
             displayVersion = active is null ? null : ReferentialVersionText.Display(active);
-            if (active is null || !ReferentialVersionText.Equals(active, versionLabel, certificationCode))
+            if (selected is not null)
             {
-                // QA41: conserver la version active pendant la préparation
-                // de la nouvelle version DEA (éviter une rupture de service).
-                if (active is not null && !string.Equals(family.Code, "EMERGENCY_MEDICAL", StringComparison.OrdinalIgnoreCase))
-                    active.Archive(DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1));
-                var next = ReferentialVersion.CreateDraft(
-                    referential.Id,
-                    versionLabel,
-                    certificationCode,
-                    DateOnly.FromDateTime(DateTime.UtcNow),
-                    p.DurationHours,
-                    0,
-                    0,
-                    p.Capabilities);
-                // QA41: une nouvelle version sanitaire reste en brouillon tant
-                // qu'elle n'a pas reçu sa structure et ses compétences.
-                if (!string.Equals(family.Code, "EMERGENCY_MEDICAL", StringComparison.OrdinalIgnoreCase))
+                // Repeated edits of the same draft must not create another version.
+                displayVersion ??= ReferentialVersionText.Display(selected);
+            }
+            else
+            {
+                if (existing.Any(x => string.Equals(x.VersionLabel, versionLabel, StringComparison.OrdinalIgnoreCase)))
+                    throw new ConflictApplicationException(ErrorKeys.ReferentialVersionAlreadyExists);
+                var next = ReferentialVersion.CreateDraft(referential.Id, versionLabel, certificationCode,
+                    DateOnly.FromDateTime(DateTime.UtcNow), p.DurationHours, 0, 0, p.Capabilities);
+                if (RoadReferentialInitialization.RequiresReview(family.Code))
+                    await RoadReferentialInitialization.SeedNewDraftAsync(next, family.Code, competencies, ct);
+                else if (!string.Equals(family.Code, "EMERGENCY_MEDICAL", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (active is not null) active.Archive(DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1));
                     next.Publish(DateTime.UtcNow);
+                    displayVersion = ReferentialVersionText.Display(next);
+                }
                 await versions.AddAsync(next, ct);
-                displayVersion = ReferentialVersionText.Display(next);
+                displayVersion ??= ReferentialVersionText.Display(next);
             }
         }
 
@@ -141,7 +148,7 @@ internal static class ReferentialVersionText
     {
         var text = (value ?? string.Empty).Trim();
         if (text.Length == 0) return ("1", null);
-        var normalized = text.Replace('·', '-');
+        var normalized = text.Replace('·', '-').Replace('–', '-').Replace('—', '-');
         var parts = normalized.Split('-', 2, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 2 && parts[0].StartsWith("RNCP", StringComparison.OrdinalIgnoreCase))
             return (parts[1], parts[0].ToUpperInvariant());

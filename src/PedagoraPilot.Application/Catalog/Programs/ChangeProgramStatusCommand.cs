@@ -3,6 +3,7 @@ using PedagoraPilot.Application.Abstractions.Messaging;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Abstractions.Security;
 using PedagoraPilot.Application.Common.Errors;
+using PedagoraPilot.Application.Catalog.Referentials;
 using PedagoraPilot.Contracts.Catalog;
 using PedagoraPilot.Domain.Catalog;
 using PedagoraPilot.Domain.Training;
@@ -20,6 +21,7 @@ public sealed class ChangeProgramStatusCommandHandler(
     ICohortRepository cohorts,
     IReferentialRepository referentials,
     IReferentialVersionRepository versions,
+    ICompetencyDefinitionRepository competencies,
     ICurrentUser current) : IRequestHandler<ChangeProgramStatusCommand, TrainingProgramDto>
 {
     public async Task<TrainingProgramDto> Handle(ChangeProgramStatusCommand request, CancellationToken ct)
@@ -40,6 +42,7 @@ public sealed class ChangeProgramStatusCommandHandler(
                 && c.Status != CohortStatus.Completed && c.Status != CohortStatus.Cancelled, ct))
                 throw new ConflictApplicationException("PROGRAM_DEACTIVATION_ACTIVE_COHORTS");
         }
+        var family = await families.GetByIdAsync(program.FamilyId, false, ct);
         if (target == ProgramStatus.Active && program.Status != ProgramStatus.Active)
         {
             if (!program.ResponsibleTrainerAuthGateUserId.HasValue || !program.OrganizationId.HasValue)
@@ -49,22 +52,23 @@ public sealed class ChangeProgramStatusCommandHandler(
             var roles = await members.GetRoleCodesAsync(program.OrganizationId.Value, userId, ct);
             if (member is null || !member.IsActive || !roles.Any(x => x.Equals("PedagoraPilot.PedagogicalManager", StringComparison.OrdinalIgnoreCase)))
                 throw new ConflictApplicationException("PROGRAM_ACTIVATION_RESPONSIBLE_REQUIRED");
-            var hasActiveVersion = await referentials.Query(false)
+            var activeVersionId = await referentials.Query(false)
                 .Where(x => x.ProgramId == program.Id)
                 .Join(versions.Query(false), r => r.Id, v => v.ReferentialId, (r, v) => v)
-                .AnyAsync(v => v.Status == ReferentialVersionStatus.Active, ct);
-            if (!hasActiveVersion)
+                .Where(v => v.Status == ReferentialVersionStatus.Active)
+                .OrderByDescending(v => v.EffectiveFrom).Select(v => (Guid?)v.Id).FirstOrDefaultAsync(ct);
+            if (!activeVersionId.HasValue)
                 throw new ConflictApplicationException("PROGRAM_ACTIVATION_REFERENTIAL_REQUIRED");
+            await RoadReferentialInitialization.EnsureNonEmptyAsync(activeVersionId.Value, family?.Code, competencies, ct);
         }
         if (target != program.Status) program.ChangeStatus(target);
-        var family = await families.GetByIdAsync(program.FamilyId, false, ct);
         var siteKeys = await offerings.Query(false).Where(x => x.ProgramId == program.Id && x.IsActive)
             .Select(x => x.ExternalKey ?? x.SiteId.ToString()).ToArrayAsync(ct);
         var referential = await referentials.Query(false).FirstOrDefaultAsync(x => x.ProgramId == program.Id, ct);
-        var activeVersion = referential is null ? null : await versions.Query(false)
-            .Where(x => x.ReferentialId == referential.Id && x.Status == ReferentialVersionStatus.Active)
-            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefaultAsync(ct);
+        var displayedVersion = referential is null ? null : await versions.Query(false)
+            .Where(x => x.ReferentialId == referential.Id && (x.Status == ReferentialVersionStatus.Active || x.Status == ReferentialVersionStatus.Draft))
+            .OrderByDescending(x => x.Status == ReferentialVersionStatus.Active).ThenByDescending(x => x.EffectiveFrom).FirstOrDefaultAsync(ct);
         return ProgramDtoFactory.Create(program, family?.Code ?? "OTHER", siteKeys,
-            activeVersion is null ? null : ReferentialVersionText.Display(activeVersion));
+            displayedVersion is null ? null : ReferentialVersionText.Display(displayedVersion));
     }
 }

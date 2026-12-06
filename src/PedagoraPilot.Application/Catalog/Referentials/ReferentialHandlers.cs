@@ -100,6 +100,9 @@ public sealed class CreateReferentialVersionCommandHandler(IReferentialRepositor
         if (await versions.VersionExistsAsync(r.ReferentialId, r.Version.Trim(), ct))
             throw new ConflictApplicationException(ErrorKeys.ReferentialVersionAlreadyExists);
 
+        var family = await families.GetByIdAsync(p.FamilyId, false, ct);
+        if (r.Publish && RoadReferentialInitialization.RequiresReview(family?.Code))
+            throw new ConflictApplicationException(ErrorKeys.ReferentialReviewRequired);
         ReferentialVersion? source = null;
         if (r.SourceVersionId.HasValue)
         {
@@ -124,6 +127,10 @@ public sealed class CreateReferentialVersionCommandHandler(IReferentialRepositor
             await ReferentialContentCopy.CopyAsync(source.Id, v.Id, competencies, topics, activities, documents,
                 schemes, structures, ct);
         }
+        else
+        {
+            await RoadReferentialInitialization.SeedNewDraftAsync(v, family?.Code, competencies, ct);
+        }
         if (r.Publish)
         {
             // A new DEA version has no persisted structure yet. Publication must fail closed.
@@ -140,7 +147,7 @@ public sealed class CreateReferentialVersionCommandHandler(IReferentialRepositor
     }
 }
 
-public sealed class PublishReferentialVersionCommandHandler(IReferentialRepository refs, IReferentialVersionRepository versions, ITrainingProgramRepository programs, IProgramFamilyRepository families, IDeaReferentialStructureRepository structures, ICurrentUser current) : IRequestHandler<PublishReferentialVersionCommand, ReferentialVersionDto>
+public sealed class PublishReferentialVersionCommandHandler(IReferentialRepository refs, IReferentialVersionRepository versions, ITrainingProgramRepository programs, IProgramFamilyRepository families, IDeaReferentialStructureRepository structures, ICompetencyDefinitionRepository competencies, ICurrentUser current) : IRequestHandler<PublishReferentialVersionCommand, ReferentialVersionDto>
 {
     public async Task<ReferentialVersionDto> Handle(PublishReferentialVersionCommand r, CancellationToken ct)
     {
@@ -151,6 +158,10 @@ public sealed class PublishReferentialVersionCommandHandler(IReferentialReposito
             TenantScope.Ensure(current, p.OrganizationId.Value);
         else
             TenantScope.RequirePlatform(current);
+        if (v.Status != ReferentialVersionStatus.Draft)
+            throw new ConflictApplicationException(ErrorKeys.ReferentialVersionNotDraft);
+        var family = await families.GetByIdAsync(p.FamilyId, false, ct);
+        await RoadReferentialInitialization.EnsureNonEmptyAsync(v.Id, family?.Code, competencies, ct);
         // Validate the DEA JSON source of truth BEFORE archiving any currently active version.
         await DeaReferentialPublicationGuard.EnsureCanPublishAsync(p, v.Id, families, structures, ct);
         var actives = await versions.Query(true).Where(x => x.ReferentialId == v.ReferentialId && x.Status == ReferentialVersionStatus.Active && x.Id != v.Id).ToListAsync(ct);
