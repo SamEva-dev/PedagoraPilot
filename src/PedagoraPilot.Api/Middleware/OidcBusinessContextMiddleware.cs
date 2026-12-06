@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Itech.Security.AuthGate;
 using Microsoft.AspNetCore.Authentication;
 using PedagoraPilot.Api.Controllers;
 using PedagoraPilot.Application.Abstractions.Persistence;
@@ -55,6 +56,11 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
         var verified = await context.AuthenticateAsync("AuthGateOidc");
         if (!verified.Succeeded || verified.Principal is null)
         {
+            if (verified.Failure is AuthGateSessionUnavailableException)
+            {
+                await Deny(context, StatusCodes.Status503ServiceUnavailable, "AUTHGATE_HTTP_UNAVAILABLE");
+                return;
+            }
             await next(context); // Normal framework 401/403, no OIDC fallback privileges.
             return;
         }

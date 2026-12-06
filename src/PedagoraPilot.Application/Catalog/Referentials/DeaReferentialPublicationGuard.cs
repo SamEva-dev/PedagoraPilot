@@ -46,6 +46,13 @@ internal static class DeaReferentialPublicationGuard
                 throw new ConflictApplicationException("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
             }
 
+            // Draft authoring allows a partial stage-hour total. Publication does not.
+            if (root.GetProperty("stages").EnumerateArray().Sum(x => x.GetProperty("hours").GetInt32()) != 245
+                || root.GetProperty("modules").EnumerateArray().Sum(x => x.GetProperty("hours").GetInt32()) != 553
+                || new[] { "blocks", "competencies", "modules" }.Any(section =>
+                    root.GetProperty(section).EnumerateArray().Any(row => !HasLabel(row))))
+                throw new ConflictApplicationException("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
+
             // A fully populated set of modules/stages and the validated totals are prerequisites.
             // Regulatory approval of the content remains a separate manual control.
             var competencyNumbers = root.GetProperty("competencies").EnumerateArray()
@@ -54,6 +61,10 @@ internal static class DeaReferentialPublicationGuard
                 throw new ConflictApplicationException("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
         }
     }
+
+    private static bool HasLabel(JsonElement row) => new[] { "label", "title", "name" }.Any(property =>
+        row.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+        && !string.IsNullOrWhiteSpace(value.GetString()));
 
     private static bool HasCount(JsonElement root, string name, int count) =>
         root.TryGetProperty(name, out var items)

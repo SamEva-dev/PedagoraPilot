@@ -37,6 +37,13 @@ public sealed class WorkplaceActivityDefinition : AggregateRoot<WorkplaceActivit
     public long Version { get; private set; }
 
     public static WorkplaceActivityDefinition Create(Guid referentialVersionId, string periodTypeCode, string code, string title, string? labelKey, bool mandatory, int sortOrder) => new(WorkplaceActivityDefinitionId.New(), referentialVersionId, periodTypeCode, code, title, labelKey, mandatory, sortOrder);
+    public WorkplaceActivityDefinition CopyToVersion(Guid versionId)
+    {
+        var copy = Create(versionId, PeriodTypeCode, Code, Title, LabelKey, Mandatory, SortOrder);
+        copy.Active = Active;
+        return copy;
+    }
+
     private static string Normalize(string? v, string key, int max)
     {
         if (string.IsNullOrWhiteSpace(v))

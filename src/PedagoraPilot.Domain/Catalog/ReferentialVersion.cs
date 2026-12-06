@@ -52,11 +52,34 @@ public sealed class ReferentialVersion : AggregateRoot
         return x;
     }
 
+    // A competency mutation participates in the same optimistic concurrency check
+    // as publication, through the tracked referential version row.
+    public void RegisterCompetencyChange()
+    {
+        if (Status != ReferentialVersionStatus.Draft)
+            throw new DomainException("REFERENTIAL_COMPETENCIES_READ_ONLY");
+        Version++;
+        UpdatedAtUtc = DateTime.UtcNow;
+    }
+
+    public void RegisterDeaStructureChange(Guid? organizationId, DateTime utcNow)
+    {
+        if (Status != ReferentialVersionStatus.Draft)
+            throw new DomainException("REFERENTIAL_VERSION_NOT_DRAFT");
+        Version++;
+        UpdatedAtUtc = utcNow;
+        // Tenant-scoped invalidation only: do not broadcast pedagogical content or
+        // version identifiers to other members of the organization.
+        if (organizationId.HasValue)
+            RaiseDomainEvent(new DeaStructureChangedDomainEvent(organizationId.Value));
+    }
+
     public void Publish(DateTime utcNow)
     {
         if (Status != ReferentialVersionStatus.Draft)
             throw new DomainException("REFERENTIAL_VERSION_NOT_DRAFT");
         Status = ReferentialVersionStatus.Active;
+        Version++;
         PublishedAtUtc = utcNow;
         UpdatedAtUtc = utcNow;
         RaiseDomainEvent(new ReferentialVersionPublishedDomainEvent(Id, ReferentialId));
@@ -67,6 +90,7 @@ public sealed class ReferentialVersion : AggregateRoot
         if (Status == ReferentialVersionStatus.Draft)
             throw new DomainException("REFERENTIAL_DRAFT_CANNOT_ARCHIVE");
         Status = ReferentialVersionStatus.Archived;
+        Version++;
         EffectiveTo = effectiveTo;
         UpdatedAtUtc = DateTime.UtcNow;
     }

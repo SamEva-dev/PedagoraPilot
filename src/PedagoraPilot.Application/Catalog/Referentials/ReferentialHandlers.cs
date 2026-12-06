@@ -83,19 +83,47 @@ public sealed class GetReferentialsQueryHandler(IReferentialRepository referenti
     internal static ReferentialVersionDto ToDto(ReferentialVersion v, Referential r, TrainingProgram p, IReadOnlyCollection<string>? capabilities = null, string? familyCode = null) => new(v.Id, v.ExternalKey ?? v.Id.ToString(), r.Id, r.ProgramId, p.ExternalKey ?? p.Id.ToString(), r.Code, r.Name, v.VersionLabel, v.CertificationCode, v.Status.ToString().ToLowerInvariant(), v.EffectiveFrom, v.EffectiveTo, v.TotalHours, v.SheetCount, v.RequiredDocumentCount, capabilities ?? v.Capabilities, v.NotesKey, familyCode);
 }
 
-public sealed class CreateReferentialVersionCommandHandler(IReferentialRepository refs, IReferentialVersionRepository versions, ITrainingProgramRepository programs, IProgramFamilyRepository families, IDeaReferentialStructureRepository structures, ICurrentUser current) : IRequestHandler<CreateReferentialVersionCommand, ReferentialVersionDto>
+public sealed class CreateReferentialVersionCommandHandler(IReferentialRepository refs, IReferentialVersionRepository versions, ITrainingProgramRepository programs, IProgramFamilyRepository families, IDeaReferentialStructureRepository structures, ICurrentUser current,
+    IProgramOfferingRepository offerings, ITrainingSiteRepository sites,
+    ICompetencyDefinitionRepository competencies, IPedagogicalTopicRepository topics,
+    IWorkplaceActivityDefinitionRepository activities, IWorkplaceDocumentRequirementRepository documents,
+    ICertificationSchemeRepository schemes) : IRequestHandler<CreateReferentialVersionCommand, ReferentialVersionDto>
 {
     public async Task<ReferentialVersionDto> Handle(CreateReferentialVersionCommand r, CancellationToken ct)
     {
         var rf = await refs.GetByIdAsync(r.ReferentialId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.ReferentialNotFound);
-        if (await versions.VersionExistsAsync(r.ReferentialId, r.Version, ct))
-            throw new ConflictApplicationException(ErrorKeys.ReferentialVersionAlreadyExists);
         var p = await programs.GetByIdAsync(rf.ProgramId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.ProgramNotFound);
         if (p.OrganizationId.HasValue)
             TenantScope.Ensure(current, p.OrganizationId.Value);
         else
             TenantScope.RequirePlatform(current);
-        var v = ReferentialVersion.CreateDraft(r.ReferentialId, r.Version, r.CertificationCode, r.EffectiveFrom, r.TotalHours, r.SheetCount, r.RequiredDocumentCount, r.EnabledModules, r.NotesKey, r.ExternalKey);
+        if (await versions.VersionExistsAsync(r.ReferentialId, r.Version.Trim(), ct))
+            throw new ConflictApplicationException(ErrorKeys.ReferentialVersionAlreadyExists);
+
+        ReferentialVersion? source = null;
+        if (r.SourceVersionId.HasValue)
+        {
+            if (r.Publish)
+                throw new ConflictApplicationException(ErrorKeys.ReferentialCloneDraftRequired);
+            // Authorize before reading source contents, including contextual grants.
+            await TenantCatalogAccess.EnsureReferentialVersionAsync(current, r.SourceVersionId.Value,
+                versions, refs, offerings, sites, programs, ct, manage: true);
+            source = await versions.GetByIdAsync(r.SourceVersionId.Value, false, ct);
+            if (source is null || source.ReferentialId != rf.Id)
+                throw new ConflictApplicationException(ErrorKeys.ReferentialCloneSourceInvalid);
+        }
+        var caps = source is null ? r.EnabledModules :
+            (await versions.GetCapabilitiesAsync(new[] { source.Id }, ct))
+                .GetValueOrDefault(source.Id, Array.Empty<string>());
+        var v = ReferentialVersion.CreateDraft(r.ReferentialId, r.Version, r.CertificationCode, r.EffectiveFrom,
+            source?.TotalHours ?? r.TotalHours, source?.SheetCount ?? r.SheetCount,
+            source?.RequiredDocumentCount ?? r.RequiredDocumentCount, caps,
+            source is null ? r.NotesKey : source.NotesKey, source is null ? r.ExternalKey : null);
+        if (source is not null)
+        {
+            await ReferentialContentCopy.CopyAsync(source.Id, v.Id, competencies, topics, activities, documents,
+                schemes, structures, ct);
+        }
         if (r.Publish)
         {
             // A new DEA version has no persisted structure yet. Publication must fail closed.

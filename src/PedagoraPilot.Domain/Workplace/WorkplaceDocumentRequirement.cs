@@ -37,6 +37,13 @@ public sealed class WorkplaceDocumentRequirement : AggregateRoot<WorkplaceDocume
     public long Version { get; private set; }
 
     public static WorkplaceDocumentRequirement Create(Guid r, string p, string c, string t, string? l, bool m, int s) => new(WorkplaceDocumentRequirementId.New(), r, p, c, t, l, m, s);
+    public WorkplaceDocumentRequirement CopyToVersion(Guid versionId)
+    {
+        var copy = Create(versionId, PeriodTypeCode, Code, Title, LabelKey, Mandatory, SortOrder);
+        copy.Active = Active;
+        return copy;
+    }
+
     private static string Required(string? v, string k)
     {
         if (string.IsNullOrWhiteSpace(v))

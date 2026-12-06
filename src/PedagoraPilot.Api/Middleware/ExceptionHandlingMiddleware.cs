@@ -52,6 +52,10 @@ public sealed class ExceptionHandlingMiddleware
                     _logger.LogWarning("Training site code or external key already exists. TraceId={TraceId}", context.TraceIdentifier);
                     await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.SiteCodeAlreadyExists);
                     break;
+                case DbUpdateException database when IsDeaStructureUniqueConflict(database):
+                    _logger.LogWarning("Concurrent DEA structure initialization. TraceId={TraceId}", context.TraceIdentifier);
+                    await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.DeaStructureChanged);
+                    break;
                 case DbUpdateConcurrencyException:
                     _logger.LogWarning(exception, "Wrapped optimistic concurrency conflict.");
                     await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.ConcurrencyConflict);
@@ -88,6 +92,11 @@ public sealed class ExceptionHandlingMiddleware
         {
             _logger.LogWarning("Training site code or external key already exists. TraceId={TraceId}", context.TraceIdentifier);
             await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.SiteCodeAlreadyExists);
+        }
+        catch (DbUpdateException exception) when (IsDeaStructureUniqueConflict(exception))
+        {
+            _logger.LogWarning("Concurrent DEA structure initialization. TraceId={TraceId}", context.TraceIdentifier);
+            await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.DeaStructureChanged);
         }
         // The first attendance write may race against another transaction which
         // inserts the same session sheet. Preserve the database's unique index as
@@ -147,6 +156,11 @@ public sealed class ExceptionHandlingMiddleware
             await WriteAsync(context, StatusCodes.Status500InternalServerError, ErrorKeys.Unexpected);
         }
     }
+
+    private static bool IsDeaStructureUniqueConflict(DbUpdateException exception)
+        => exception.InnerException is Npgsql.PostgresException pg
+            && pg.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation
+            && string.Equals(pg.ConstraintName, "IX_dea_referential_structures_referential_version_id", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsTrainingSiteUniqueConflict(DbUpdateException exception)
         => exception.InnerException is Npgsql.PostgresException pg

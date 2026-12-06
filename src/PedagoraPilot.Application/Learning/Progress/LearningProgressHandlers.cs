@@ -7,6 +7,7 @@ using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Application.Mapping;
 using PedagoraPilot.Contracts.Learning;
 using PedagoraPilot.Domain.Identifiers;
+using PedagoraPilot.Domain.Catalog;
 using PedagoraPilot.Domain.Learning;
 using PedagoraPilot.Domain.Training;
 using PedagoraPilot.Domain.Training.Delivery;
@@ -119,11 +120,11 @@ public sealed class CreateCompetencyDefinitionCommandHandler(ICompetencyDefiniti
 {
     public async Task<CompetencyDefinitionDto> Handle(CreateCompetencyDefinitionCommand r, CancellationToken ct)
     {
-        await TenantCatalogAccess.EnsureReferentialVersionAsync(current, r.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct, manage: true);
+        var version = await CompetencyVersionEditGuard.GetDraftAsync(current, r.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct);
         var code = (r.Code ?? string.Empty).Trim().ToUpperInvariant();
         if (await definitions.Query(false).AnyAsync(x => x.ReferentialVersionId == r.ReferentialVersionId && x.Code == code, ct))
             throw new ConflictApplicationException(ErrorKeys.CompetencyCodeConflict);
-        if (!Enum.TryParse<CompetencyKind>((r.Kind ?? string.Empty).Replace("_", string.Empty).Replace("-", string.Empty), true, out var kind))
+        if (!Enum.TryParse<CompetencyKind>((r.Kind ?? string.Empty).Replace("_", string.Empty).Replace("-", string.Empty), true, out var kind) || !Enum.IsDefined(kind))
             throw new ValidationApplicationException(ErrorKeys.CompetencyKindInvalid);
         CompetencyDefinitionId? parentId = null;
         if (r.ParentId.HasValue)
@@ -135,6 +136,7 @@ public sealed class CreateCompetencyDefinitionCommandHandler(ICompetencyDefiniti
             parentId = parent.Id;
         }
         var entity = CompetencyDefinition.Create(r.ReferentialVersionId, parentId, code, r.Title, kind, r.SortOrder, r.Active);
+        version.RegisterCompetencyChange();
         await definitions.AddAsync(entity, ct);
         return LearningProgressDtoFactory.Definition(entity, mapper);
     }
@@ -144,20 +146,22 @@ public sealed class UpdateCompetencyDefinitionCommandHandler(ICompetencyDefiniti
 {
     public async Task<CompetencyDefinitionDto> Handle(UpdateCompetencyDefinitionCommand r, CancellationToken ct)
     {
+        var version = await CompetencyVersionEditGuard.GetDraftAsync(current, r.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct);
         var entity = await definitions.GetByIdAsync(r.CompetencyDefinitionId, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CompetencyDefinitionNotFound);
         if (entity.ReferentialVersionId != r.ReferentialVersionId)
             throw new ConflictApplicationException(ErrorKeys.CompetencyReferentialMismatch);
-        await TenantCatalogAccess.EnsureReferentialVersionAsync(current, r.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct, manage: true);
         var code = (r.Code ?? string.Empty).Trim().ToUpperInvariant();
         if (await definitions.Query(false).AnyAsync(x => x.ReferentialVersionId == r.ReferentialVersionId && x.Code == code && x.Id != entity.Id, ct))
             throw new ConflictApplicationException(ErrorKeys.CompetencyCodeConflict);
-        if (!Enum.TryParse<CompetencyKind>((r.Kind ?? string.Empty).Replace("_", string.Empty).Replace("-", string.Empty), true, out var kind))
+        if (!Enum.TryParse<CompetencyKind>((r.Kind ?? string.Empty).Replace("_", string.Empty).Replace("-", string.Empty), true, out var kind) || !Enum.IsDefined(kind))
             throw new ValidationApplicationException(ErrorKeys.CompetencyKindInvalid);
         CompetencyDefinitionId? parentId = null;
         if (r.ParentId.HasValue)
         {
             var requested = new CompetencyDefinitionId(r.ParentId.Value);
-            if (requested == entity.Id)
+            // Moving a root with children beneath another root would create a third level.
+            if (requested == entity.Id || await definitions.Query(false)
+                    .AnyAsync(x => x.ReferentialVersionId == r.ReferentialVersionId && x.ParentId == entity.Id, ct))
                 throw new ValidationApplicationException(ErrorKeys.CompetencyParentInvalid);
             var parent = await definitions.GetByIdAsync(requested, false, ct) ?? throw new ValidationApplicationException(ErrorKeys.CompetencyParentInvalid);
             if (parent.ReferentialVersionId != r.ReferentialVersionId || parent.ParentId.HasValue)
@@ -165,6 +169,7 @@ public sealed class UpdateCompetencyDefinitionCommandHandler(ICompetencyDefiniti
             parentId = parent.Id;
         }
         entity.Update(parentId, code, r.Title, kind, r.SortOrder, r.Active);
+        version.RegisterCompetencyChange();
         return LearningProgressDtoFactory.Definition(entity, mapper);
     }
 }
@@ -173,14 +178,15 @@ public sealed class DeleteCompetencyDefinitionCommandHandler(ICompetencyDefiniti
 {
     public async Task<bool> Handle(DeleteCompetencyDefinitionCommand r, CancellationToken ct)
     {
+        var version = await CompetencyVersionEditGuard.GetDraftAsync(current, r.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct);
         var entity = await definitions.GetByIdAsync(r.CompetencyDefinitionId, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CompetencyDefinitionNotFound);
         if (entity.ReferentialVersionId != r.ReferentialVersionId)
             throw new ConflictApplicationException(ErrorKeys.CompetencyReferentialMismatch);
-        await TenantCatalogAccess.EnsureReferentialVersionAsync(current, r.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct, manage: true);
         if (await definitions.Query(false).AnyAsync(x => x.ParentId == entity.Id, ct)
             || await records.Query(false).AnyAsync(x => x.CompetencyDefinitionId == entity.Id, ct)
             || await driving.Query(false).AnyAsync(x => x.CompetencyDefinitionId == entity.Id, ct))
             throw new ConflictApplicationException(ErrorKeys.CompetencyInUse);
+        version.RegisterCompetencyChange();
         definitions.Remove(entity);
         return true;
     }

@@ -16,6 +16,8 @@ public sealed class CompetencyDefinition : AggregateRoot<CompetencyDefinitionId>
         ParentId = parentId;
         Code = NormalizeRequired(code, "COMPETENCY_CODE_REQUIRED", 80).ToUpperInvariant();
         Title = NormalizeRequired(title, "COMPETENCY_TITLE_REQUIRED", 300);
+        if (!Enum.IsDefined(kind))
+            throw new DomainException("COMPETENCY_KIND_INVALID");
         Kind = kind;
         SortOrder = sortOrder;
         Active = active;
@@ -44,6 +46,8 @@ public sealed class CompetencyDefinition : AggregateRoot<CompetencyDefinitionId>
         ParentId = parentId;
         Code = NormalizeRequired(code, "COMPETENCY_CODE_REQUIRED", 80).ToUpperInvariant();
         Title = NormalizeRequired(title, "COMPETENCY_TITLE_REQUIRED", 300);
+        if (!Enum.IsDefined(kind))
+            throw new DomainException("COMPETENCY_KIND_INVALID");
         Kind = kind;
         SortOrder = sortOrder;
         Active = active;

@@ -17,7 +17,7 @@ public sealed class ReferentialsController(IMediator mediator) : ControllerBase
     [HttpPost("api/v1/referentials/{referentialId:guid}/versions"), HasPermission(PedagoraPilotPermissionCodes.Referentials.Manage)]
     public async Task<ActionResult<ReferentialVersionDto>> CreateVersion(Guid referentialId, CreateReferentialVersionRequest r, CancellationToken ct)
     {
-        var x = await mediator.Send(new CreateReferentialVersionCommand(referentialId, r.Version, r.CertificationCode, r.EffectiveFrom, r.TotalHours, r.SheetCount, r.RequiredDocumentCount, r.EnabledModules, r.NotesKey, r.ExternalKey, r.Publish), ct);
+        var x = await mediator.Send(new CreateReferentialVersionCommand(referentialId, r.Version, r.CertificationCode, r.EffectiveFrom, r.TotalHours, r.SheetCount, r.RequiredDocumentCount, r.EnabledModules, r.NotesKey, r.ExternalKey, r.Publish, r.SourceVersionId), ct);
         return Created($"/api/v1/referential-versions/{x.Id}", x);
     }
 

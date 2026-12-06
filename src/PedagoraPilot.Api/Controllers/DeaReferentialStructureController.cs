@@ -26,6 +26,7 @@ public sealed class DeaReferentialStructureController(IMediator mediator) : Cont
     }
     [HttpPut("api/v1/referential-versions/{versionId:guid}/dea-structure")]
     [HasPermission(PedagoraPilotPermissionCodes.Referentials.Manage)]
-    public Task<DeaStructureResult> Put(Guid versionId, [FromBody] JsonElement content, CancellationToken ct)
-        => mediator.Send(new SaveDeaStructureDraftCommand(versionId, content), ct);
+    public Task<DeaStructureResult> Put(Guid versionId, [FromBody] JsonElement content, CancellationToken ct,
+        [FromQuery] DateTimeOffset? expectedUpdatedAtUtc = null, [FromQuery] bool expectEmpty = false)
+        => mediator.Send(new SaveDeaStructureDraftCommand(versionId, content, expectedUpdatedAtUtc, expectEmpty), ct);
 }

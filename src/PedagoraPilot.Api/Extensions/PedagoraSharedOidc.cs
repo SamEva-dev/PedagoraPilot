@@ -17,7 +17,11 @@ public static class PedagoraSharedOidc
             configuration["OidcApi:Audience"] ?? string.Empty,
             configuration["OidcApi:ClientId"] ?? string.Empty,
             AllowMissingClientBinding: false,
-            SessionTimeoutSeconds: configuration.GetValue("OidcApi:SessionTimeoutSeconds", 5));
+            SessionTimeoutSeconds: configuration.GetValue("OidcApi:SessionTimeoutSeconds", 5))
+        {
+            CoalesceConcurrentSessionChecks = configuration.GetValue<bool>("OidcApi:CoalesceConcurrentSessionChecks"),
+            DistinguishSessionUnavailable = configuration.GetValue<bool>("OidcApi:DistinguishSessionUnavailable")
+        };
         settings.Validate();
         if (!string.Equals(settings.Audience, "api://pedagora-pilot", StringComparison.Ordinal) ||
             !string.Equals(settings.ClientId, "pedagora-pilot-web", StringComparison.Ordinal))

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Contracts.Reporting;
 using PedagoraPilot.Domain.Certification;
+using PedagoraPilot.Domain.Catalog;
 using PedagoraPilot.Domain.Documents;
 using PedagoraPilot.Domain.Identifiers;
 using PedagoraPilot.Domain.Learning;
@@ -32,13 +33,25 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
         var cohortIds = cohorts.Select(x => x.Id).ToList();
 
         var learners = await db.Enrollments.AsNoTracking()
-            .CountAsync(x => cohortIds.Contains(x.CohortId), ct);
+            .CountAsync(x => x.OrganizationId == organizationId && cohortIds.Contains(x.CohortId), ct);
 
-        var activePrograms = await db.ProgramOfferings.AsNoTracking()
+        // Match the organization catalog: owned programs do not require a site;
+        // shared programs require an active offering in this organization.
+        var activeOfferedProgramIds = db.ProgramOfferings.AsNoTracking()
             .Where(x => siteIds.Contains(x.SiteId) && x.IsActive)
-            .Select(x => x.ProgramId)
-            .Distinct()
-            .CountAsync(ct);
+            .Select(x => x.ProgramId);
+        var activePrograms = await db.TrainingPrograms.AsNoTracking()
+            .CountAsync(x => x.Status == ProgramStatus.Active &&
+                (x.OrganizationId == organizationId ||
+                    (!x.OrganizationId.HasValue && activeOfferedProgramIds.Contains(x.Id))), ct);
+
+        // Count active trainer identities, not names in the planning.
+        var trainerMemberIds = db.TrainerProfiles.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.IsActive)
+            .Select(x => x.MemberId);
+        var activeTrainers = await db.OrganizationMembers.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && x.IsActive && trainerMemberIds.Contains(x.Id))
+            .Select(x => x.AuthGateUserId).Distinct().CountAsync(ct);
 
         var certification = await CertificationSummaryAsync(organizationId, cohortIds, ct);
         return new(
@@ -50,7 +63,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             await AttendanceRateAsync(organizationId, cohortIds, ct),
             await AverageProgressAsync(organizationId, cohortIds, ct),
             certification.Rate,
-            0) { CertificationDecisionCount = certification.DecisionCount };
+            0) { CertificationDecisionCount = certification.DecisionCount, ActiveTrainers = activeTrainers };
     }
 
     public async Task<SiteDashboardDto?> GetSiteDashboardAsync(Guid siteId, Guid? organizationScope, CancellationToken ct = default)
@@ -63,13 +76,14 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             return null;
 
         var cohorts = await db.Cohorts.AsNoTracking()
-            .Where(x => x.SiteId == siteId)
+            .Where(x => x.SiteId == siteId && x.OrganizationId == site.OrganizationId)
             .Select(x => new { x.Id, x.Status })
             .ToListAsync(ct);
         var cohortIds = cohorts.Select(x => x.Id).ToList();
         var learners = await db.Enrollments.AsNoTracking()
-            .CountAsync(x => cohortIds.Contains(x.CohortId), ct);
+            .CountAsync(x => x.OrganizationId == site.OrganizationId && cohortIds.Contains(x.CohortId), ct);
 
+        var certification = await CertificationSummaryAsync(site.OrganizationId, cohortIds, ct);
         return new(
             site.Id,
             site.Name,
@@ -77,7 +91,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             learners,
             await AttendanceRateAsync(site.OrganizationId, cohortIds, ct),
             await AverageProgressAsync(site.OrganizationId, cohortIds, ct),
-            (await CertificationSummaryAsync(site.OrganizationId, cohortIds, ct)).Rate);
+            certification.Rate) { CertificationDecisionCount = certification.DecisionCount };
     }
 
     public async Task<CohortDashboardDto?> GetCohortDashboardAsync(Guid cohortId, Guid? organizationScope, CancellationToken ct = default)
@@ -142,7 +156,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             workplaceCompleted,
             candidates.Count(x => x.Eligible == true),
             candidates.Count(x => x.Decision == CertificationDecision.Obtained),
-            0);
+            0) { CertificationDecisionCount = candidates.Count(x => x.Decision != CertificationDecision.Pending) };
     }
 
     public async Task<IReadOnlyCollection<CohortLearnerDashboardDto>> GetCohortLearnerDashboardsAsync(

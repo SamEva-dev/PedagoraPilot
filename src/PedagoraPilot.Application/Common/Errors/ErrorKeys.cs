@@ -2,6 +2,7 @@ namespace PedagoraPilot.Application.Common.Errors;
 /// Stable backend error keys. Every key added here MUST be translated in Angular FR/EN in the same sprint.
 public static class ErrorKeys
 {
+    public const string DeaStructureChanged = "DEA_STRUCTURE_CHANGED";
     public const string SignatureNotFound = "SIGNATURE_NOT_FOUND";
     public const string SignatureSourceInvalid = "SIGNATURE_SOURCE_INVALID";
     public const string SignatureSourceNotFound = "SIGNATURE_SOURCE_NOT_FOUND";
@@ -46,6 +47,10 @@ public static class ErrorKeys
     public const string ReferentialNotFound = "REFERENTIAL_NOT_FOUND";
     public const string ReferentialVersionNotFound = "REFERENTIAL_VERSION_NOT_FOUND";
     public const string ReferentialVersionAlreadyExists = "REFERENTIAL_VERSION_ALREADY_EXISTS";
+    public const string ReferentialCompetenciesReadOnly = "REFERENTIAL_COMPETENCIES_READ_ONLY";
+    public const string ReferentialCloneSourceInvalid = "REFERENTIAL_CLONE_SOURCE_INVALID";
+    public const string ReferentialCloneDraftRequired = "REFERENTIAL_CLONE_DRAFT_REQUIRED";
+    public const string ReferentialCloneHierarchyInvalid = "REFERENTIAL_CLONE_HIERARCHY_INVALID";
     public const string ReferentialVersionNotDraft = "REFERENTIAL_VERSION_NOT_DRAFT";
     public const string ReferentialTotalHoursInvalid = "REFERENTIAL_TOTAL_HOURS_INVALID";
     public const string ProgramOfferingNotFound = "PROGRAM_OFFERING_NOT_FOUND";

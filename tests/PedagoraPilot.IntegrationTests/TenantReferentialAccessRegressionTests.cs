@@ -1,3 +1,7 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using PedagoraPilot.Application.Learning.Progress;
+using PedagoraPilot.Domain.Learning;
 using FluentAssertions;
 using PedagoraPilot.Application.Abstractions.Security;
 using PedagoraPilot.Application.Catalog.Referentials;
@@ -91,6 +95,148 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         await TenantCatalogAccess.EnsureReferentialVersionAsync(allowed, version.Id, versions, referentials, offerings, sites, programs, CancellationToken.None);
         Func<Task> denied = () => TenantCatalogAccess.EnsureReferentialVersionAsync(wrongProgram, version.Id, versions, referentials, offerings, sites, programs, CancellationToken.None);
         await denied.Should().ThrowAsync<ForbiddenApplicationException>();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Published_or_archived_versions_reject_all_competency_mutations(bool archived)
+    {
+        await using var db = fixture.CreateContext();
+        var organizationId = Guid.NewGuid();
+        var family = ProgramFamily.Create($"F{Guid.NewGuid():N}"[..12], "Test family", "ph-book");
+        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, [], organizationId: organizationId);
+        var referential = Referential.Create(program.Id, $"R{Guid.NewGuid():N}"[..12], "Referential");
+        var version = ReferentialVersion.CreateDraft(referential.Id, "1", null, new DateOnly(2026, 10, 1), 120, 0, 0, []);
+        var definition = CompetencyDefinition.Create(version.Id, null, "CP1", "Original", CompetencyKind.Learning, 1);
+        version.Publish(DateTime.UtcNow);
+        if (archived) version.Archive(new DateOnly(2027, 1, 1));
+        db.AddRange(family, program, referential, version, definition);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var definitions = new CompetencyDefinitionRepository(db);
+        var versions = new ReferentialVersionRepository(db);
+        var referentials = new ReferentialRepository(db);
+        var offerings = new ProgramOfferingRepository(db);
+        var sites = new TrainingSiteRepository(db);
+        var programs = new TrainingProgramRepository(db);
+        var owner = new TestCurrentUser(organizationId);
+        var create = new CreateCompetencyDefinitionCommandHandler(definitions, null!, owner, versions, referentials, offerings, sites, programs);
+        var update = new UpdateCompetencyDefinitionCommandHandler(definitions, null!, owner, versions, referentials, offerings, sites, programs);
+        var delete = new DeleteCompetencyDefinitionCommandHandler(definitions, null!, null!, owner, versions, referentials, offerings, sites, programs);
+        Func<Task> createAct = () => create.Handle(new(version.Id, null, "CP2", "New", "learning", 2, true), CancellationToken.None);
+        Func<Task> updateAct = () => update.Handle(new(version.Id, definition.Id, null, "CP1", "Changed", "learning", 1, true), CancellationToken.None);
+        Func<Task> deleteAct = () => delete.Handle(new(version.Id, definition.Id), CancellationToken.None);
+        await createAct.Should().ThrowAsync<ConflictApplicationException>();
+        await updateAct.Should().ThrowAsync<ConflictApplicationException>();
+        await deleteAct.Should().ThrowAsync<ConflictApplicationException>();
+        db.ChangeTracker.HasChanges().Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Publication_and_competency_edit_cannot_both_commit_from_same_revision(bool publishFirst)
+    {
+        await using var seed = fixture.CreateContext();
+        // Seed full graph, not an orphan version.
+        var family = ProgramFamily.Create($"F{Guid.NewGuid():N}"[..12], "Test family", "ph-book");
+        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, [], organizationId: Guid.NewGuid());
+        var referential = Referential.Create(program.Id, $"R{Guid.NewGuid():N}"[..12], "Referential");
+        var version = ReferentialVersion.CreateDraft(referential.Id, "1", null, new DateOnly(2026, 10, 1), 120, 0, 0, []);
+        seed.AddRange(family, program, referential, version);
+        await seed.SaveChangesAsync();
+        await using var editDb = fixture.CreateContext();
+        await using var publishDb = fixture.CreateContext();
+        var editVersion = await editDb.ReferentialVersions.SingleAsync(x => x.Id == version.Id);
+        var publishVersion = await publishDb.ReferentialVersions.SingleAsync(x => x.Id == version.Id);
+        editVersion.RegisterCompetencyChange();
+        editDb.CompetencyDefinitions.Add(CompetencyDefinition.Create(version.Id, null, "CP1", "Test", CompetencyKind.Learning, 1));
+        publishVersion.Publish(DateTime.UtcNow);
+        if (publishFirst)
+        {
+            await publishDb.SaveChangesAsync();
+            Func<Task> second = () => editDb.SaveChangesAsync();
+            await second.Should().ThrowAsync<DbUpdateConcurrencyException>();
+        }
+        else
+        {
+            await editDb.SaveChangesAsync();
+            Func<Task> second = () => publishDb.SaveChangesAsync();
+            await second.Should().ThrowAsync<DbUpdateConcurrencyException>();
+        }
+        await using var verify = fixture.CreateContext();
+        (await verify.CompetencyDefinitions.CountAsync(x => x.ReferentialVersionId == version.Id)).Should().Be(publishFirst ? 0 : 1);
+        (await verify.ReferentialVersions.SingleAsync(x => x.Id == version.Id)).Status.Should().Be(publishFirst ? ReferentialVersionStatus.Active : ReferentialVersionStatus.Draft);
+    }
+
+    [Fact]
+    public async Task Dea_editor_persists_partial_drafts_rejects_stale_writes_and_guards_publication()
+    {
+        await using var db = fixture.CreateContext();
+        var organizationId = Guid.NewGuid();
+        var family = await db.ProgramFamilies.SingleOrDefaultAsync(x => x.Code == "EMERGENCY_MEDICAL");
+        if (family is null)
+        {
+            family = ProgramFamily.Create("EMERGENCY_MEDICAL", "DEA fixture", "ph-book");
+            db.ProgramFamilies.Add(family);
+        }
+        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "DEA fixture", "desc", "ph-book", 801, [], organizationId: organizationId);
+        var referential = Referential.Create(program.Id, $"R{Guid.NewGuid():N}"[..12], "DEA fixture");
+        var version = ReferentialVersion.CreateDraft(referential.Id, "1", null, new DateOnly(2027, 1, 1), 801, 0, 0, []);
+        db.AddRange(program, referential, version);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var programs = new TrainingProgramRepository(db);
+        var families = new ProgramFamilyRepository(db);
+        var versions = new ReferentialVersionRepository(db);
+        var referentials = new ReferentialRepository(db);
+        var offerings = new ProgramOfferingRepository(db);
+        var sites = new TrainingSiteRepository(db);
+        var structures = new DeaReferentialStructureRepository(db);
+        var owner = new TestCurrentUser(organizationId);
+        var save = new SaveDeaStructureDraftCommandHandler(structures, versions, referentials, offerings, sites, programs, families, owner);
+        var publish = new PublishReferentialVersionCommandHandler(referentials, versions, programs, families, structures, owner);
+        var read = new GetDeaStructureQueryHandler(structures, versions, referentials, offerings, sites, programs, families, owner);
+        // Synthetic fixture, not a curriculum: 10 modules total 553h, 3 stages vary in hours.
+        JsonElement Document(int finalStageHours) => JsonSerializer.SerializeToElement(new
+        {
+            totalHours = 801, instituteHours = 556, internshipHours = 245, pedagogicalFollowupHours = 3,
+            competencies = Enumerable.Range(1, 11).Select(i => new { code = $"C{i}", label = $"Fixture C{i}", number = i, kind = "Professional" }),
+            blocks = Enumerable.Range(1, 5).Select(i => new { code = $"B{i}", label = $"Fixture B{i}", competencyNumbers = Enumerable.Range(1, 11).Where(n => (n - 1) % 5 == i - 1) }),
+            modules = Enumerable.Range(1, 10).Select(i => new { code = $"M{i}", label = $"Fixture M{i}", number = i, hours = i == 10 ? 58 : 55 }),
+            stages = new[] { 80, 80, finalStageHours }.Select((h, i) => new { label = $"Fixture S{i}", hours = h }),
+            assessmentByBlock = Enumerable.Range(1, 5).Select(i => new { block = $"B{i}", modes = new[] { "Fixture assessment" } })
+        });
+        var first = await save.Handle(new(version.Id, Document(84), ExpectEmpty: true), CancellationToken.None);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var persisted = await read.Handle(new(version.Id), CancellationToken.None);
+        persisted!.UpdatedAtUtc.Should().Be(first.UpdatedAtUtc);
+        Func<Task> incomplete = () => publish.Handle(new(version.Id), CancellationToken.None);
+        await incomplete.Should().ThrowAsync<ConflictApplicationException>().WithMessage("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
+        db.ChangeTracker.Clear();
+        Func<Task> duplicateInit = () => save.Handle(new(version.Id, Document(85), ExpectEmpty: true), CancellationToken.None);
+        await duplicateInit.Should().ThrowAsync<ConflictApplicationException>().WithMessage("DEA_STRUCTURE_CHANGED");
+        db.ChangeTracker.Clear();
+        var next = await save.Handle(new(version.Id, Document(85), new DateTimeOffset(persisted.UpdatedAtUtc)), CancellationToken.None);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        Func<Task> stale = () => save.Handle(new(version.Id, Document(84), new DateTimeOffset(first.UpdatedAtUtc)), CancellationToken.None);
+        await stale.Should().ThrowAsync<ConflictApplicationException>().WithMessage("DEA_STRUCTURE_CHANGED");
+        db.ChangeTracker.Clear();
+        var foreign = new SaveDeaStructureDraftCommandHandler(structures, versions, referentials, offerings, sites, programs, families, new TestCurrentUser(Guid.NewGuid()));
+        Func<Task> crossTenant = () => foreign.Handle(new(version.Id, Document(85)), CancellationToken.None);
+        await crossTenant.Should().ThrowAsync<ForbiddenApplicationException>();
+        db.ChangeTracker.Clear();
+        await publish.Handle(new(version.Id), CancellationToken.None);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        Func<Task> published = () => save.Handle(new(version.Id, Document(84), new DateTimeOffset(next.UpdatedAtUtc)), CancellationToken.None);
+        await published.Should().ThrowAsync<ConflictApplicationException>();
+        db.ChangeTracker.Clear();
+        var actual = await read.Handle(new(version.Id), CancellationToken.None);
+        actual!.Content.GetProperty("stages").EnumerateArray().Sum(x => x.GetProperty("hours").GetInt32()).Should().Be(245);
     }
 
     private sealed class TestCurrentUser(Guid organizationId, bool restricted = false, Guid? siteId = null, Guid? programId = null) : ICurrentUser

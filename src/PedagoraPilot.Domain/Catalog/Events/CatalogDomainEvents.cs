@@ -7,3 +7,5 @@ public sealed record TrainingProgramDeletedDomainEvent(Guid ProgramId, Guid? Org
 public sealed record ProgramOfferingChangedDomainEvent(Guid OfferingId, Guid SiteId, Guid ProgramId, bool Active) : DomainEvent;
 public sealed record ReferentialVersionCreatedDomainEvent(Guid ReferentialVersionId, Guid ReferentialId) : DomainEvent;
 public sealed record ReferentialVersionPublishedDomainEvent(Guid ReferentialVersionId, Guid ReferentialId) : DomainEvent;
+
+public sealed record DeaStructureChangedDomainEvent(Guid OrganizationId) : DomainEvent;
