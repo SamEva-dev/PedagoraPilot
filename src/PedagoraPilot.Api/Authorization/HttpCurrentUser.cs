@@ -7,6 +7,7 @@ public sealed class HttpCurrentUser : ICurrentUser
 {
     private const string ScopePrefix = "pedagora.scope.";
     private readonly IHttpContextAccessor _httpContextAccessor;
+    private ClaimsPrincipal? _scopePrincipal;
     private IReadOnlyCollection<ContextualScopeAssignment>? _contextualScopes;
 
     public HttpCurrentUser(IHttpContextAccessor httpContextAccessor) => _httpContextAccessor = httpContextAccessor;
@@ -20,8 +21,21 @@ public sealed class HttpCurrentUser : ICurrentUser
     public IReadOnlySet<string> Roles => ReadValues(AuthGateClaimNames.Roles, ClaimTypes.Role);
     public IReadOnlySet<string> Permissions => ReadValues(AuthGateClaimNames.Permissions, "permission");
 
-    public IReadOnlyCollection<ContextualScopeAssignment> ContextualScopes =>
-        _contextualScopes ??= ParseContextualScopes(Permissions);
+    public IReadOnlyCollection<ContextualScopeAssignment> ContextualScopes
+    {
+        get
+        {
+            // Legacy/OIDC middleware replaces the authenticated principal with
+            // the live product identity. Do not retain scopes from the old ticket.
+            var principal = User;
+            if (!ReferenceEquals(principal, _scopePrincipal))
+            {
+                _contextualScopes = ParseContextualScopes(Permissions);
+                _scopePrincipal = principal;
+            }
+            return _contextualScopes ??= ParseContextualScopes(Permissions);
+        }
+    }
 
     public bool HasContextualScopeRestrictions =>
         !IsPlatformAdministrator
@@ -147,7 +161,7 @@ public sealed class HttpCurrentUser : ICurrentUser
         return result;
     }
 
-    private static IReadOnlyCollection<ContextualScopeAssignment> ParseContextualScopes(IEnumerable<string> permissions)
+    internal static IReadOnlyCollection<ContextualScopeAssignment> ParseContextualScopes(IEnumerable<string> permissions)
     {
         var scopes = new List<ContextualScopeAssignment>();
         foreach (var permission in permissions)

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using PedagoraPilot.Api.Authorization;
 using PedagoraPilot.Application.Abstractions.Security;
+using PedagoraPilot.Application.Access.Assignments;
 
 namespace PedagoraPilot.Api.Extensions;
 
@@ -114,6 +115,8 @@ public static class AuthenticationExtensions
         }
 
         services.AddScoped<ICurrentUser, HttpCurrentUser>();
+        services.AddScoped<BusinessCohortScopeReader>();
+        services.AddScoped<BusinessCohortScopeResolver>();
         services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
         services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
 

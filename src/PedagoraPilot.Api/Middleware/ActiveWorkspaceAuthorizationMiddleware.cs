@@ -22,7 +22,7 @@ public sealed class ActiveWorkspaceAuthorizationMiddleware(RequestDelegate next)
     public async Task InvokeAsync(HttpContext context, ICurrentUser current,
         IOrganizationMemberRepository members, IOrganizationRepository organizations,
         IHttpClientFactory clients, IConfiguration configuration, AuthGateServiceClient sharedClient,
-        ILogger<ActiveWorkspaceAuthorizationMiddleware> logger)
+        ILogger<ActiveWorkspaceAuthorizationMiddleware> logger, BusinessCohortScopeResolver scopeResolver)
     {
         var path = context.Request.Path;
         var isBusiness = path.StartsWithSegments("/api/v1", StringComparison.OrdinalIgnoreCase) ||
@@ -120,8 +120,25 @@ public sealed class ActiveWorkspaceAuthorizationMiddleware(RequestDelegate next)
             var defaults = roles.SelectMany(PedagoraPilotRolePermissionDefaults.GetPermissions)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var explicitAllows = authority.ExplicitAllowOverrides.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var grants = authority.Permissions.Where(p => defaults.Contains(p) || explicitAllows.Contains(p))
-                .Concat(authority.ContextualScopes).Distinct(StringComparer.OrdinalIgnoreCase);
+            var grants = authority.Permissions.Where(p => !p.StartsWith("pedagora.scope.", StringComparison.OrdinalIgnoreCase) &&
+                (defaults.Contains(p) || explicitAllows.Contains(p)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            string[] scopes;
+            try
+            {
+                scopes = await scopeResolver.ResolveAsync(orgId, userId, roles, authority.ContextualScopes,
+                    grants.Length > 0, context.RequestAborted);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Business cohort scope resolution unavailable TraceId={TraceId}", context.TraceIdentifier);
+                await RejectAsync(context, StatusCodes.Status503ServiceUnavailable, "WORKSPACE_AUTHORIZATION_UNAVAILABLE");
+                return;
+            }
+            if (string.Equals(path.Value, "/api/v1/me/workspace", StringComparison.OrdinalIgnoreCase))
+                logger.LogInformation("WORKSPACE_SCOPES Mode=Standard LocalPolicy={LocalPolicy} RemoteCount={RemoteCount} EffectiveCount={EffectiveCount} TraceId={TraceId}",
+                    BusinessCohortScopeResolver.Applies(roles), authority.ContextualScopes.Length, scopes.Length, context.TraceIdentifier);
             var claims = new List<Claim>
             {
                 new("sub", userId.ToString("D")), new("org_id", orgId.ToString("D")),
@@ -132,6 +149,7 @@ public sealed class ActiveWorkspaceAuthorizationMiddleware(RequestDelegate next)
                 ClaimTypes.Email or ClaimTypes.Name));
             claims.AddRange(roles.Select(r => new Claim("roles", r)));
             claims.AddRange(grants.Select(p => new Claim("permissions", p)));
+            claims.AddRange(scopes.Select(p => new Claim("permissions", p)));
             context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "AuthGateLegacyBusiness", "sub", "role"));
         }
         await next(context);

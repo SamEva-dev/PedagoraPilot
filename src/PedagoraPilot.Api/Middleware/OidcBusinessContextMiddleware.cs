@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Itech.Security.AuthGate;
 using Microsoft.AspNetCore.Authentication;
 using PedagoraPilot.Api.Controllers;
+using PedagoraPilot.Api.Authorization;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Security.Contracts;
 
@@ -19,7 +20,9 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
         IConfiguration configuration,
         IOrganizationMemberRepository members,
         IOrganizationRepository organizations,
-        IHttpClientFactory clients)
+        IHttpClientFactory clients,
+        BusinessCohortScopeResolver scopeResolver,
+        ILogger<OidcBusinessContextMiddleware> logger)
     {
         // SignalR WebSocket/SSE clients may send their bearer token as `access_token`
         // in the query string. Accept it ONLY for the known hub endpoints.
@@ -120,12 +123,30 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var explicitAllows = authority.ExplicitAllowOverrides.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var grants = authority.Permissions
-            .Where(p => defaults.Contains(p) || explicitAllows.Contains(p))
+            .Where(p => !p.StartsWith("pedagora.scope.", StringComparison.OrdinalIgnoreCase) &&
+                (defaults.Contains(p) || explicitAllows.Contains(p)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
-        // Do not inject platform-admin roles or platform_admin flag, since legacy
-        // HasPermission has a role-based superuser bypass. Verified permissions
-        // are the only grants. Route-role policies may deny (safe migration gap).
+        string[] scopes;
+        try
+        {
+            scopes = await scopeResolver.ResolveAsync(organizationId, subject, roles,
+                authority.ContextualScopes, grants.Length > 0, context.RequestAborted);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Business cohort scope resolution unavailable TraceId={TraceId}", context.TraceIdentifier);
+            await Deny(context, StatusCodes.Status503ServiceUnavailable, "WORKSPACE_AUTHORIZATION_UNAVAILABLE");
+            return;
+        }
+        if (string.Equals(context.Request.Path.Value, "/api/v1/me/workspace", StringComparison.OrdinalIgnoreCase))
+            logger.LogInformation("WORKSPACE_SCOPES Mode=OIDC LocalPolicy={LocalPolicy} RemoteCount={RemoteCount} EffectiveCount={EffectiveCount} TraceId={TraceId}",
+                BusinessCohortScopeResolver.Applies(roles), authority.ContextualScopes.Length, scopes.Length, context.TraceIdentifier);
+
+        // Only product roles re-read from the tenant DB; never copy token roles.
+        // Preserve the student/trainer restrictions of the business handlers.
+        // Do not add platform-admin roles or change the effective action grants.
         var claims = new List<Claim>
         {
             new("sub", subject.ToString("D")),
@@ -134,7 +155,9 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
             new("app", "pedagora-pilot")
         };
         claims.AddRange(grants.Select(p => new Claim("permissions", p)));
-        claims.AddRange(authority.ContextualScopes.Select(p => new Claim("permissions", p)));
+        claims.AddRange(scopes.Select(p => new Claim("permissions", p)));
+        if (BusinessCohortScopeResolver.Applies(roles))
+            claims.AddRange(roles.Select(r => new Claim("roles", r)));
         // Preserve only the verified token identifier for the shared hub lease binding.
         // It carries no business permission and must never be taken from query parameters.
         if (isHub && configuration.GetValue<bool>("OidcApi:UseSharedAuthGate") &&
