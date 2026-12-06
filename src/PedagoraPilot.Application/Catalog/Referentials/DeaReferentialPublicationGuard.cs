@@ -57,9 +57,22 @@ internal static class DeaReferentialPublicationGuard
             // Regulatory approval of the content remains a separate manual control.
             var competencyNumbers = root.GetProperty("competencies").EnumerateArray()
                 .Select(x => x.GetProperty("number").GetInt32()).ToHashSet();
-            if (competencyNumbers.Count != 11 || !Enumerable.Range(1, 11).All(competencyNumbers.Contains))
+            if (competencyNumbers.Count != 11 || !Enumerable.Range(1, 11).All(competencyNumbers.Contains)
+                || !root.GetProperty("modules").EnumerateArray().All(HasExpectedModuleLinks))
                 throw new ConflictApplicationException("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
         }
+    }
+
+    // DEA-DATA-001 / RNCP36542 mapping, by pedagogical number (not by display code).
+    private static bool HasExpectedModuleLinks(JsonElement module)
+    {
+        var number = module.GetProperty("number").GetInt32();
+        if (!module.TryGetProperty("competencyNumbers", out var references)
+            || references.ValueKind != JsonValueKind.Array) return false;
+        int[] expected = number == 8 ? [8, 9] : [number > 8 ? number + 1 : number];
+        // Validate has already rejected invalid and duplicate references.
+        return references.GetArrayLength() == expected.Length
+            && references.EnumerateArray().Select(x => x.GetInt32()).ToHashSet().SetEquals(expected);
     }
 
     private static bool HasLabel(JsonElement row) => new[] { "label", "title", "name" }.Any(property =>

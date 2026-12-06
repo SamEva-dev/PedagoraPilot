@@ -117,6 +117,22 @@ public sealed class SignaturesController(IMediator mediator, IObjectStorage stor
     public Task<IReadOnlyCollection<SignatureEnvelopeDto>> MyAttendance(CancellationToken ct)
         => mediator.Send(new ListMyAttendanceSignaturesQuery(), ct);
 
+    // Private read models: the personal routes never accept a learner or tenant identifier.
+    [HttpGet("attendance/my-hours"), HasPermission(PedagoraPilotPermissionCodes.Signatures.View)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<LearnerAttendanceHoursDto> MyLearnerHours(CancellationToken ct)
+        => mediator.Send(new GetMyLearnerAttendanceHoursQuery(), ct);
+
+    [HttpGet("attendance/session/{sessionId:guid}/my-hours"), HasPermission(PedagoraPilotPermissionCodes.Signatures.View)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<AttendanceHoursSummaryDto> MySessionAttendanceHours(Guid sessionId, CancellationToken ct)
+        => mediator.Send(new GetSessionAttendanceHoursQuery(new TrainingSessionId(sessionId), OwnOnly: true), ct);
+
+    [HttpGet("attendance/session/{sessionId:guid}/hours"), HasPermission(PedagoraPilotPermissionCodes.Signatures.View)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<AttendanceHoursSummaryDto> SessionAttendanceHours(Guid sessionId, CancellationToken ct)
+        => mediator.Send(new GetSessionAttendanceHoursQuery(new TrainingSessionId(sessionId), OwnOnly: false), ct);
+
     [HttpGet("attendance/session/{sessionId:guid}"), HasPermission(PedagoraPilotPermissionCodes.Signatures.View)]
     public Task<IReadOnlyCollection<SignatureEnvelopeDto>> SessionAttendance(Guid sessionId, CancellationToken ct)
         => mediator.Send(new ListSessionAttendanceSignaturesQuery(new TrainingSessionId(sessionId)), ct);

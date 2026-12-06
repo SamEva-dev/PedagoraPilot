@@ -175,6 +175,21 @@ internal static class DeaStructureValidation
             var hours = GetRequiredModuleHours(module);
             if (number is < 1 or > 10 || hours > 553 || !moduleNumbers.Add(number))
                 throw new ConflictApplicationException("DEA_STRUCTURE_INVALID");
+            // Older drafts omit module links; they remain editable, but cannot be published.
+            if (module.TryGetProperty("competencyNumbers", out var references))
+            {
+                if (references.ValueKind != JsonValueKind.Array)
+                    throw new ConflictApplicationException("DEA_STRUCTURE_INVALID");
+                var seen = new HashSet<int>();
+                foreach (var reference in references.EnumerateArray())
+                {
+                    if (reference.ValueKind != JsonValueKind.Number || !reference.TryGetInt32(out var competencyNumber)
+                        || !competencyNumbers.Contains(competencyNumber))
+                        throw new ConflictApplicationException("DEA_STRUCTURE_COMPETENCY_REFERENCE_INVALID");
+                    if (!seen.Add(competencyNumber))
+                        throw new ConflictApplicationException("DEA_STRUCTURE_INVALID");
+                }
+            }
             moduleHours += hours;
         }
         long internshipHours = 0;

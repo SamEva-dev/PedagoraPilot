@@ -200,16 +200,25 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         var publish = new PublishReferentialVersionCommandHandler(referentials, versions, programs, families, structures, new CompetencyDefinitionRepository(db), owner);
         var read = new GetDeaStructureQueryHandler(structures, versions, referentials, offerings, sites, programs, families, owner);
         // Synthetic fixture, not a curriculum: 10 modules total 553h, 3 stages vary in hours.
-        JsonElement Document(int finalStageHours) => JsonSerializer.SerializeToElement(new
+        JsonElement Document(int finalStageHours, string links = "expected") => JsonSerializer.SerializeToElement(new
         {
             totalHours = 801, instituteHours = 556, internshipHours = 245, pedagogicalFollowupHours = 3,
             competencies = Enumerable.Range(1, 11).Select(i => new { code = $"C{i}", label = $"Fixture C{i}", number = i, kind = "Professional" }),
             blocks = Enumerable.Range(1, 5).Select(i => new { code = $"B{i}", label = $"Fixture B{i}", competencyNumbers = Enumerable.Range(1, 11).Where(n => (n - 1) % 5 == i - 1) }),
-            modules = Enumerable.Range(1, 10).Select(i => new { code = $"M{i}", label = $"Fixture M{i}", number = i, hours = i == 10 ? 58 : 55 }),
+            modules = Enumerable.Range(1, 10).Select(i =>
+            {
+                var row = new Dictionary<string, object> { ["code"] = $"M{i}", ["label"] = $"Fixture M{i}", ["number"] = i, ["hours"] = i == 10 ? 58 : 55 };
+                if (links != "missing")
+                    row["competencyNumbers"] = i == 8 ? new[] { 8, 9 } : i == 1 && links == "invalid" ? new[] { 999 }
+                        : i == 1 && links == "duplicate" ? new[] { 1, 1 } : i == 1 && links == "wrong" ? new[] { 2 }
+                        : new[] { i > 8 ? i + 1 : i };
+                return row;
+            }),
             stages = new[] { 80, 80, finalStageHours }.Select((h, i) => new { label = $"Fixture S{i}", hours = h }),
             assessmentByBlock = Enumerable.Range(1, 5).Select(i => new { block = $"B{i}", modes = new[] { "Fixture assessment" } })
         });
-        var first = await save.Handle(new(version.Id, Document(84), ExpectEmpty: true), CancellationToken.None);
+        // Old saved drafts without module links must remain readable and editable.
+        var first = await save.Handle(new(version.Id, Document(84, "missing"), ExpectEmpty: true), CancellationToken.None);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
         var persisted = await read.Handle(new(version.Id), CancellationToken.None);
@@ -220,7 +229,25 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         Func<Task> duplicateInit = () => save.Handle(new(version.Id, Document(85), ExpectEmpty: true), CancellationToken.None);
         await duplicateInit.Should().ThrowAsync<ConflictApplicationException>().WithMessage("DEA_STRUCTURE_CHANGED");
         db.ChangeTracker.Clear();
-        var next = await save.Handle(new(version.Id, Document(85), new DateTimeOffset(persisted.UpdatedAtUtc)), CancellationToken.None);
+        var legacy = await save.Handle(new(version.Id, Document(85, "missing"), new DateTimeOffset(persisted.UpdatedAtUtc)), CancellationToken.None);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        Func<Task> missingLinks = () => publish.Handle(new(version.Id), CancellationToken.None);
+        await missingLinks.Should().ThrowAsync<ConflictApplicationException>().WithMessage("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
+        db.ChangeTracker.Clear();
+        Func<Task> invalidLinks = () => save.Handle(new(version.Id, Document(85, "invalid"), new DateTimeOffset(legacy.UpdatedAtUtc)), CancellationToken.None);
+        await invalidLinks.Should().ThrowAsync<ConflictApplicationException>().WithMessage("DEA_STRUCTURE_COMPETENCY_REFERENCE_INVALID");
+        db.ChangeTracker.Clear();
+        Func<Task> duplicateLinks = () => save.Handle(new(version.Id, Document(85, "duplicate"), new DateTimeOffset(legacy.UpdatedAtUtc)), CancellationToken.None);
+        await duplicateLinks.Should().ThrowAsync<ConflictApplicationException>().WithMessage("DEA_STRUCTURE_INVALID");
+        db.ChangeTracker.Clear();
+        var wrong = await save.Handle(new(version.Id, Document(85, "wrong"), new DateTimeOffset(legacy.UpdatedAtUtc)), CancellationToken.None);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        Func<Task> wrongLinks = () => publish.Handle(new(version.Id), CancellationToken.None);
+        await wrongLinks.Should().ThrowAsync<ConflictApplicationException>().WithMessage("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
+        db.ChangeTracker.Clear();
+        var next = await save.Handle(new(version.Id, Document(85), new DateTimeOffset(wrong.UpdatedAtUtc)), CancellationToken.None);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
         Func<Task> stale = () => save.Handle(new(version.Id, Document(84), new DateTimeOffset(first.UpdatedAtUtc)), CancellationToken.None);
@@ -238,6 +265,10 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         db.ChangeTracker.Clear();
         var actual = await read.Handle(new(version.Id), CancellationToken.None);
         actual!.Content.GetProperty("stages").EnumerateArray().Sum(x => x.GetProperty("hours").GetInt32()).Should().Be(245);
+        var savedModules = actual!.Content.GetProperty("modules").EnumerateArray().ToArray();
+        savedModules.Sum(x => x.GetProperty("hours").GetInt32()).Should().Be(553);
+        savedModules.Single(x => x.GetProperty("number").GetInt32() == 8)
+            .GetProperty("competencyNumbers").EnumerateArray().Select(x => x.GetInt32()).Should().Equal(8, 9);
     }
 
     [Theory]
