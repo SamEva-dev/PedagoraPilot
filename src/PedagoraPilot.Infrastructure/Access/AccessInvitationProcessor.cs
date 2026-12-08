@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Itech.Emailing.Abstractions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -71,6 +72,41 @@ public sealed class AccessInvitationProcessor(
             cancellationToken: ct);
     }
 
+    public bool CanRecoverQaInvitation(AccessInvitation invitation) =>
+        QaInvitationRecoveryPolicy.CanRecover(invitation,
+            QaInvitationRecoveryPolicy.IsEnabled(environment.IsStaging(),
+                configuration.GetValue<bool>("QA:Enabled"),
+                configuration.GetValue<bool>("QA:BypassInvitationAcceptance"),
+                configuration.GetValue<bool>("QA:InvitationRecoveryEnabled"),
+                configuration.GetValue<bool>("AccessInvitations:BypassEmailAcceptance"),
+                configuration["QA:InvitationInitialPassword"]),
+            configuration.GetSection("QA:InvitationRecoveryAllowedEmails").GetChildren().Select(x => x.Value),
+            DateTime.UtcNow);
+
+    public async Task<AcceptedAccessInvitationResult> RecoverQaAsync(Guid organizationId, Guid invitationId, CancellationToken ct = default)
+    {
+        var invitation = await invitations.GetByIdAsync(new AccessInvitationId(invitationId), true, ct);
+        if (invitation is null || invitation.OrganizationId != organizationId)
+            throw new NotFoundApplicationException("ACCESS_INVITATION_NOT_FOUND");
+        if (!CanRecoverQaInvitation(invitation))
+            throw new ForbiddenApplicationException("ACCESS_QA_RECOVERY_DISABLED");
+        // Existing identities must accept with the original token and their own authenticated session.
+        if (await identity.ExistingActiveIdentityAsync(invitation.Email, ct))
+            throw new ConflictApplicationException("ACCESS_QA_RECOVERY_EXISTING_IDENTITY");
+        try
+        {
+            // AuthGate also checks RejectExistingIdentity inside its email lock: the
+            // preliminary lookup alone would race with a concurrent registration.
+            var userId = await AcceptCoreAsync(invitation, configuration["QA:InvitationInitialPassword"],
+                emailConfirmed: true, ct, rejectExistingIdentity: true);
+            return new AcceptedAccessInvitationResult(userId, invitation.Email);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            throw new ConflictApplicationException("ACCESS_QA_RECOVERY_IDENTITY_CONFLICT");
+        }
+    }
+
     public async Task<AccessInvitationPreparation> PrepareAsync(string token, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("ACCESS_INVITATION_INVALID_OR_EXPIRED");
@@ -137,10 +173,22 @@ public sealed class AccessInvitationProcessor(
         return legacyBypass || qaBypass;
     }
 
-    private async Task<Guid> AcceptCoreAsync(AccessInvitation invitation, string? password, bool emailConfirmed, CancellationToken ct, Guid? expectedOidcSubject = null)
+    private async Task<Guid> AcceptCoreAsync(AccessInvitation invitation, string? password, bool emailConfirmed, CancellationToken ct, Guid? expectedOidcSubject = null, bool rejectExistingIdentity = false)
     {
-        invitation.MarkProcessing();
-        await unitOfWork.SaveChangesAsync(ct);
+        await unitOfWork.ExecuteInTransactionAsync(async txCt =>
+        {
+            await invitations.AcquireCreationLockAsync(invitation.OrganizationId, invitation.Email, txCt);
+            var persisted = await invitations.GetByIdAsync(invitation.Id, false, txCt);
+            if (persisted is null || !persisted.IsUsable(DateTime.UtcNow))
+                throw new ConflictApplicationException("ACCESS_INVITATION_INVALID_OR_EXPIRED");
+            if (await members.Query(false).AnyAsync(x => x.OrganizationId == invitation.OrganizationId && x.Email == invitation.Email &&
+                (x.AccessLifecycleState != null || x.PendingRoleChangeTo != null), txCt))
+                throw new ConflictApplicationException("ACCESS_LIFECYCLE_REVIEW");
+            invitation.MarkProcessing();
+            await unitOfWork.SaveChangesAsync(txCt);
+            return true;
+        }, ct);
+        var reservationVersion = invitation.Version;
         Guid? authGateProvisionedUserId = null;
         try
         {
@@ -156,7 +204,8 @@ public sealed class AccessInvitationProcessor(
 
             var provisioned = await identity.EnsureAsync(new EnsureApplicationIdentityRequest(
                 invitation.OrganizationId, invitation.Email, invitation.FirstName, invitation.LastName,
-                invitation.RequestedRole, password, emailConfirmed, expectedOidcSubject, ReactivateRevokedMembership: true), ct);
+                invitation.RequestedRole, password, emailConfirmed, expectedOidcSubject,
+                ReactivateRevokedMembership: !rejectExistingIdentity, RejectExistingIdentity: rejectExistingIdentity), ct);
 
             // AuthGate is the authority for application access. A provisioning response
             // describing inactive application access must never authorize a local membership,
@@ -227,11 +276,25 @@ public sealed class AccessInvitationProcessor(
             // Detach them before recording retry state, or SaveChanges could commit an enrollment
             // that failed the capacity/invitation transaction.
             db.ChangeTracker.Clear();
-            var persistedInvitation = await invitations.GetByIdAsync(invitation.Id, true, ct);
-            if (persistedInvitation is not null)
+            try
             {
-                persistedInvitation.RecordRetryableFailure(ex.Message);
-                await unitOfWork.SaveChangesAsync(ct);
+                // A disconnected browser must not prevent a bounded attempt to record
+                // the failure. Only restore the exact Processing reservation we own.
+                using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var persistedInvitation = await invitations.GetByIdAsync(invitation.Id, true, recovery.Token);
+                if (persistedInvitation is not null &&
+                    QaInvitationRecoveryPolicy.CanRecordRetryableFailure(persistedInvitation, reservationVersion))
+                {
+                    persistedInvitation.RecordRetryableFailure(ex is ApplicationExceptionBase applicationError
+                        ? applicationError.ErrorKey : "ACCESS_INVITATION_ACCEPTANCE_FAILED");
+                    await unitOfWork.SaveChangesAsync(recovery.Token);
+                }
+            }
+            catch (Exception recoveryError)
+            {
+                // Do not guess whether the commit succeeded or overwrite a terminal decision.
+                logger.LogWarning("Invitation recovery state requires review: invitation={InvitationId} errorType={ErrorType}",
+                    invitation.Id.Value, recoveryError.GetType().Name);
             }
             throw;
         }

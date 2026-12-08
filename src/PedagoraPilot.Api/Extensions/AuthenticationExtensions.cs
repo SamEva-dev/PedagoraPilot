@@ -37,6 +37,13 @@ public static class AuthenticationExtensions
             client.Timeout = TimeSpan.FromSeconds(5);
         });
 
+        // Generic internal directory transport; never reuse browser credentials or follow redirects.
+        services.AddHttpClient("AuthGateAccessDirectory", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(20);
+            client.MaxResponseContentBufferSize = 1024 * 1024;
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+
         services.AddSingleton<AuthGateSigningKeyProvider>();
 
         // DI-backed named-options configuration.

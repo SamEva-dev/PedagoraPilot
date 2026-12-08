@@ -3,7 +3,7 @@ using PedagoraPilot.Application.Abstractions.Security;
 namespace PedagoraPilot.Api.Middleware;
 
 /// <summary>Reject authenticated API and hub calls without a trustworthy tenant scope.</summary>
-public sealed class TenantIdentityMiddleware(RequestDelegate next)
+public sealed class TenantIdentityMiddleware(RequestDelegate next, IConfiguration? configuration = null)
 {
     public async Task InvokeAsync(HttpContext context, ICurrentUser currentUser)
     {
@@ -16,7 +16,7 @@ public sealed class TenantIdentityMiddleware(RequestDelegate next)
             StringComparison.OrdinalIgnoreCase);
         if (currentUser.IsAuthenticated && !isContextDiscovery &&
             (context.Request.Path.StartsWithSegments("/api/v1") ||
-             context.Request.Path.StartsWithSegments("/hubs/notifications")))
+             context.Request.Path.StartsWithSegments(configuration?["Realtime:HubPath"] ?? "/hubs/notifications", StringComparison.OrdinalIgnoreCase)))
             _ = TenantScope.Organization(currentUser);
 
         await next(context);

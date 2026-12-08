@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Access.Members;
 using PedagoraPilot.Application.Common.Errors;
+using PedagoraPilot.Application.Abstractions.Security;
 using PedagoraPilot.Domain.Identifiers;
 using PedagoraPilot.Domain.Training;
 
@@ -35,10 +36,12 @@ public sealed class UserBusinessAssignmentService(
     ICohortRepository cohorts,
     IProgramOfferingRepository offerings,
     ICohortTrainerAssignmentRepository trainerAssignments,
-    IUnitOfWork unitOfWork) : IUserBusinessAssignmentService
+    IUnitOfWork unitOfWork,
+    ICurrentUser current) : IUserBusinessAssignmentService
 {
     public async Task<IReadOnlyDictionary<Guid, IReadOnlyCollection<UserBusinessAssignmentDto>>> ListForOrganizationAsync(Guid organizationId, CancellationToken ct = default)
     {
+        EnsureCurrentOrganization(organizationId);
         var cohortRows = await cohorts.Query(false)
             .Where(x => x.OrganizationId == organizationId)
             .ToListAsync(ct);
@@ -77,6 +80,7 @@ public sealed class UserBusinessAssignmentService(
             if (!cohortById.TryGetValue(enrollment.CohortId, out var cohort) || !offeringRows.TryGetValue(cohort.ProgramOfferingId, out var offering))
                 continue;
 
+            if (!current.CanViewCohort(cohort.SiteId, offering.ProgramId, cohort.Id.Value)) continue;
             Add(result, learner.AuthGateUserId.Value, new UserBusinessAssignmentDto(
                 enrollment.Id.Value,
                 learner.AuthGateUserId.Value,
@@ -99,6 +103,7 @@ public sealed class UserBusinessAssignmentService(
                 continue;
             if (!cohortById.TryGetValue(assignment.CohortId, out var cohort) || !offeringRows.TryGetValue(cohort.ProgramOfferingId, out var offering))
                 continue;
+            if (!current.CanViewCohort(cohort.SiteId, offering.ProgramId, cohort.Id.Value)) continue;
             var isManager = cohort.PedagogicalManagerAuthGateUserId == assignment.AuthGateUserId;
             Add(result, assignment.AuthGateUserId, new UserBusinessAssignmentDto(
                 assignment.Id.Value,
@@ -118,10 +123,13 @@ public sealed class UserBusinessAssignmentService(
 
     public async Task<UserBusinessAssignmentDto> AddAsync(Guid organizationId, Guid authGateUserId, Guid cohortId, string role, bool makePedagogicalManager, CancellationToken ct = default)
     {
+        EnsureCurrentOrganization(organizationId);
         var member = await members.GetByAuthGateUserAsync(organizationId, authGateUserId, true, ct)
             ?? throw new NotFoundApplicationException("MEMBER_NOT_FOUND");
         if (!member.IsActive)
             throw new ConflictApplicationException("MEMBER_INACTIVE");
+        if (member.PendingRoleChangeTo is not null || member.AccessLifecycleState is not (null or "Active"))
+            throw new ConflictApplicationException("ACCESS_LIFECYCLE_PENDING");
 
         var cohort = await cohorts.GetByIdAsync(new CohortId(cohortId), true, ct)
             ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
@@ -132,6 +140,9 @@ public sealed class UserBusinessAssignmentService(
 
         var offering = await offerings.GetByIdAsync(cohort.ProgramOfferingId, false, ct)
             ?? throw new NotFoundApplicationException(ErrorKeys.ProgramOfferingNotFound);
+        if (!offering.IsActive || offering.SiteId != cohort.SiteId)
+            throw new ConflictApplicationException("ACCESS_INVITATION_SCOPE_INVALID");
+        ContextualScope.EnsureCanManageCohort(current, cohort.SiteId, offering.ProgramId, cohort.Id.Value);
         var actualRoles = await members.GetRoleCodesAsync(organizationId, authGateUserId, ct);
         var normalizedRole = NormalizeRole(role);
 
@@ -190,6 +201,11 @@ public sealed class UserBusinessAssignmentService(
 
     public async Task RemoveAsync(Guid organizationId, Guid authGateUserId, Guid assignmentId, CancellationToken ct = default)
     {
+        EnsureCurrentOrganization(organizationId);
+        var member = await members.GetByAuthGateUserAsync(organizationId, authGateUserId, false, ct)
+            ?? throw new NotFoundApplicationException("MEMBER_NOT_FOUND");
+        if (member.PendingRoleChangeTo is not null || member.AccessLifecycleState is not (null or "Active" or "Suspended"))
+            throw new ConflictApplicationException("ACCESS_LIFECYCLE_PENDING");
         var trainerAssignment = await trainerAssignments.GetByIdAsync(new CohortTrainerAssignmentId(assignmentId), true, ct);
         if (trainerAssignment is not null)
         {
@@ -197,6 +213,9 @@ public sealed class UserBusinessAssignmentService(
                 throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
             var cohort = await cohorts.GetByIdAsync(trainerAssignment.CohortId, false, ct)
                 ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
+            if (cohort.OrganizationId != organizationId)
+                throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
+            await ContextualScope.EnsureCanManageCohortAsync(current, cohort, offerings, ct);
             if (cohort.PedagogicalManagerAuthGateUserId == authGateUserId)
                 throw new ConflictApplicationException("TRAINER_ASSIGNMENT_IS_PEDAGOGICAL_MANAGER");
             trainerAssignment.Deactivate();
@@ -212,11 +231,22 @@ public sealed class UserBusinessAssignmentService(
             ?? throw new NotFoundApplicationException(ErrorKeys.LearnerNotFound);
         if (learner.AuthGateUserId != authGateUserId)
             throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
+        var enrollmentCohort = await cohorts.GetByIdAsync(enrollment.CohortId, false, ct)
+            ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
+        if (enrollmentCohort.OrganizationId != organizationId)
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
+        await ContextualScope.EnsureCanManageCohortAsync(current, enrollmentCohort, offerings, ct);
         if (enrollment.Status == EnrollmentStatus.Completed)
             throw new ConflictApplicationException("COMPLETED_ENROLLMENT_ASSIGNMENT_LOCKED");
 
         enrollment.ChangeStatus(EnrollmentStatus.Withdrawn, DateOnly.FromDateTime(DateTime.UtcNow));
         await unitOfWork.SaveChangesAsync(ct);
+    }
+
+    private void EnsureCurrentOrganization(Guid organizationId)
+    {
+        if (!current.IsAuthenticated || organizationId == Guid.Empty || current.OrganizationId != organizationId)
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
     }
 
     private static void Add(Dictionary<Guid, List<UserBusinessAssignmentDto>> result, Guid userId, UserBusinessAssignmentDto value)

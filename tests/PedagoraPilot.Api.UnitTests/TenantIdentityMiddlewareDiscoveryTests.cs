@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using PedagoraPilot.Api.Authorization;
 using PedagoraPilot.Api.Middleware;
 using PedagoraPilot.Application.Common.Errors;
@@ -31,6 +32,17 @@ public sealed class TenantIdentityMiddlewareDiscoveryTests
         var middleware = new TenantIdentityMiddleware(_ => Task.CompletedTask);
         await Assert.ThrowsAsync<ForbiddenApplicationException>(() =>
             middleware.InvokeAsync(context, new HttpCurrentUser(new HttpContextAccessor { HttpContext = context })));
+    }
+
+    [Fact]
+    public async Task Custom_realtime_path_requires_the_same_tenant_context()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["Realtime:HubPath"] = "/realtime/private" }).Build();
+        var context = NewContext("/realtime/private/negotiate");
+        var middleware = new TenantIdentityMiddleware(_ => Task.CompletedTask, configuration);
+        await Assert.ThrowsAsync<ForbiddenApplicationException>(() => middleware.InvokeAsync(context,
+            new HttpCurrentUser(new HttpContextAccessor { HttpContext = context })));
     }
 
     private static DefaultHttpContext NewContext(string path)

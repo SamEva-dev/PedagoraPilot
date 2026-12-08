@@ -4,9 +4,11 @@ using Itech.Emailing.Persistence;
 using Itech.Emailing.Webhooks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using PedagoraPilot.Api;
 using PedagoraPilot.Api.Audit;
+using PedagoraPilot.Api.Authorization;
 using PedagoraPilot.Api.Extensions;
 using PedagoraPilot.Api.Hubs;
 using PedagoraPilot.Api.Middleware;
@@ -47,7 +49,7 @@ try
     builder.Services.AddHttpClient("AuthGateOidcPermissions", client =>
     {
         client.Timeout = TimeSpan.FromSeconds(5);
-    }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+    }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
     builder.Services.AddHttpClient("AuthGateMembershipState", client =>
     {
         client.Timeout = TimeSpan.FromSeconds(20);
@@ -64,13 +66,18 @@ try
     builder.Services.AddApplication();
     builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
     builder.Services.AddPedagoraAuthentication(builder.Configuration);
+    builder.Services.AddScoped<OwnershipTransferLocalTransaction>();
+    builder.Services.AddSingleton<IOwnershipTransferRecoverySteps, ScopedOwnershipTransferRecoverySteps>();
+    builder.Services.AddSingleton<OwnershipTransferRecoveryCoordinator>();
+    builder.Services.AddHostedService<OwnershipTransferRecoveryWorker>();
     builder.Services.AddScoped<IAuditWriter, HttpAuditWriter>();
     builder.Services.Configure<IdempotencyOptions>(builder.Configuration.GetSection(IdempotencyOptions.SectionName));
+    builder.Services.AddSingleton<WorkspaceRealtimeHubFilter>();
     builder.Services.AddSignalR(options =>
     {
         options.EnableDetailedErrors = builder.Environment.IsDevelopment();
         options.MaximumReceiveMessageSize = 64 * 1024;
-    });
+    }).AddHubOptions<NotificationsHub>(options => options.AddFilter<WorkspaceRealtimeHubFilter>());
     if (PedagoraSharedOidc.Enabled(builder.Configuration))
         builder.Services.AddAuthGateLiveHubs();
     builder.Services.AddScoped<IRealtimeOutboxTransport, SignalROutboxTransport>();

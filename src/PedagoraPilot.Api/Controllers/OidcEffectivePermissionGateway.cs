@@ -58,21 +58,7 @@ internal static class OidcEffectivePermissionGateway
         IHttpClientFactory factory, Guid subject, string applicationCode, Guid? organizationId,
         string? issuer, string path, CancellationToken ct)
     {
-        bool isLegacy = path.StartsWith("api/auth/", StringComparison.Ordinal);
-        Result Unavailable(string reason, int? upstreamStatus = null, string? errorKind = null)
-        {
-            if (isLegacy)
-                context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger("LegacyPermissionAuthority")
-                    .LogWarning("LEGACY_PERMISSION_AUTHORITY_UNAVAILABLE Reason={Reason} UpstreamStatus={UpstreamStatus} ErrorKind={ErrorKind} TraceId={TraceId}",
-                        reason, upstreamStatus, errorKind, context.TraceIdentifier);
-            return Result.Unavailable;
-        }
-        if (!Uri.TryCreate(issuer, UriKind.Absolute, out var authority) ||
-            authority.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(authority.UserInfo) ||
-            !string.IsNullOrEmpty(authority.Query) ||
-            !string.IsNullOrEmpty(authority.Fragment) || subject == Guid.Empty)
-            return Unavailable("INVALID_AUTHORITY");
-
+        var logger = context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger("LegacyPermissionAuthority");
         var rawAuthorization = context.Request.Headers.Authorization.ToString();
         const string prefix = "Bearer ";
         string accessToken;
@@ -88,7 +74,58 @@ internal static class OidcEffectivePermissionGateway
             if (!isHub) return Result.Forbidden;
             accessToken = context.Request.Query["access_token"].ToString();
         }
-        if (string.IsNullOrWhiteSpace(accessToken) || accessToken.Length > 16 * 1024)
+        return await ResolveHttpCredentialAsync(factory, subject, applicationCode, organizationId,
+            issuer, path, accessToken, logger, context.TraceIdentifier, ct);
+    }
+
+    // Only the hub lease calls this overload, with an original successful, audience-bound ticket
+    // and its matching credential. Never call it with a browser-supplied identity or tenant.
+    internal static async Task<Result> ResolveRealtimeAsync(IServiceProvider services, IConfiguration config,
+        AuthenticateResult ticket, string credential, bool oidc, Guid subject, Guid organizationId, CancellationToken ct)
+    {
+        if (!ticket.Succeeded || ticket.Principal is null || subject == Guid.Empty || organizationId == Guid.Empty)
+            return Result.Forbidden;
+        if (oidc && PedagoraSharedOidc.Enabled(config))
+        {
+            var settings = PedagoraSharedOidc.GetSettings(config);
+            if (AuthGateTokenContext.Resolve(ticket.Principal, settings)?.UserId != subject ||
+                !string.Equals(ticket.Properties?.GetTokenValue("access_token"), credential, StringComparison.Ordinal))
+                return Result.Forbidden;
+            var client = services.GetRequiredService<AuthGateAuthorizationClient>();
+            var result = await client.ResolvePermissionsAsync(ticket, settings, "pedagora-pilot", organizationId,
+                version: 1, cancellationToken: ct);
+            if (result.State == AuthGateAuthorizationState.Denied) return Result.Forbidden;
+            if (result.State != AuthGateAuthorizationState.Resolved || result.Value is null) return Result.Unavailable;
+            return new Result(true, false, result.Value.Permissions.ToArray(),
+                result.Value.ExplicitAllowOverrides.ToArray(), result.Value.ContextualScopes.ToArray());
+        }
+        return await ResolveHttpCredentialAsync(services.GetRequiredService<IHttpClientFactory>(), subject,
+            "pedagora-pilot", organizationId, config[oidc ? "OidcApi:Issuer" : "AuthGate:BaseUrl"],
+            oidc ? "api/oidc/permissions/effective?organizationId=" + organizationId.ToString("D") :
+                "api/auth/pedagora-pilot/permissions/effective", credential,
+            services.GetRequiredService<ILoggerFactory>().CreateLogger("LegacyPermissionAuthority"), "realtime", ct);
+    }
+
+    private static async Task<Result> ResolveHttpCredentialAsync(IHttpClientFactory factory, Guid subject,
+        string applicationCode, Guid? organizationId, string? issuer, string path, string accessToken,
+        ILogger? logger, string traceId, CancellationToken ct)
+    {
+        bool isLegacy = path.StartsWith("api/auth/", StringComparison.Ordinal);
+        Result Unavailable(string reason, int? upstreamStatus = null, string? errorKind = null)
+        {
+            if (isLegacy)
+                logger?.LogWarning("LEGACY_PERMISSION_AUTHORITY_UNAVAILABLE Reason={Reason} UpstreamStatus={UpstreamStatus} ErrorKind={ErrorKind} TraceId={TraceId}",
+                        reason, upstreamStatus, errorKind, traceId);
+            return Result.Unavailable;
+        }
+        if (!Uri.TryCreate(issuer, UriKind.Absolute, out var authority) ||
+            authority.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(authority.UserInfo) ||
+            !string.IsNullOrEmpty(authority.Query) ||
+            !string.IsNullOrEmpty(authority.Fragment) || subject == Guid.Empty)
+            return Unavailable("INVALID_AUTHORITY");
+
+        if (string.IsNullOrWhiteSpace(accessToken) || accessToken.Length > 16 * 1024 ||
+            accessToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c == ','))
             return Result.Forbidden;
         // Do not forward a bearer token to redirects or caller-supplied URLs.
         var url = new Uri(isLegacy ? new Uri(authority.GetLeftPart(UriPartial.Authority) + "/") : authority, path);
@@ -97,6 +134,8 @@ internal static class OidcEffectivePermissionGateway
             return Unavailable("AUTHORITY_MISMATCH");
         using var message = new HttpRequestMessage(HttpMethod.Get, url);
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        message.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+        message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         try
         {
             // The named HttpClient is configured with AllowAutoRedirect=false.

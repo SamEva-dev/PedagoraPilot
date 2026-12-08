@@ -131,6 +131,23 @@ public sealed class Organization : AggregateRoot, IAuditableEntity
         return new Organization(Guid.NewGuid(), ownerUserId, OrganizationCode.Create(code), legalName.Trim(), NormalizeCountry(countryCode), ownerEmail.Trim().ToLowerInvariant(), string.IsNullOrWhiteSpace(ownerPhone) ? null : ownerPhone.Trim());
     }
 
+    /// <summary>Finalizes ownership only after the application has reconciled IAM and membership roles.
+    /// Organization contact details are independent of the owner identity.
+    /// </summary>
+    public void CompleteOwnershipTransfer(Guid expectedOwnerUserId, PedagoraPilot.Domain.Access.OrganizationMember newOwner)
+    {
+        ArgumentNullException.ThrowIfNull(newOwner);
+        if (expectedOwnerUserId == Guid.Empty || OwnerUserId != expectedOwnerUserId ||
+            newOwner.AuthGateUserId == Guid.Empty || newOwner.AuthGateUserId == expectedOwnerUserId ||
+            newOwner.OrganizationId != Id || !newOwner.IsActive || newOwner.PendingRoleChangeTo is not null ||
+            newOwner.AccessLifecycleState is not (null or "Active") || Status != OrganizationStatus.Active)
+            throw new DomainException("ACCESS_OWNERSHIP_TRANSFER_REVIEW");
+        OwnerUserId = newOwner.AuthGateUserId;
+        UpdatedAtUtc = DateTime.UtcNow;
+        Version++;
+        RaiseDomainEvent(new OrganizationOwnershipTransferredDomainEvent(Id, expectedOwnerUserId, OwnerUserId));
+    }
+
     public void UpdateAdministration(
         string legalName,
         string shortName,

@@ -64,6 +64,7 @@ public static class DependencyInjection
             builder.WithTypeRegistry(registry =>
             {
                 registry.Register<OrganizationProvisionedDomainEvent>("pedagora.organization.provisioned.v1");
+                registry.Register<OrganizationOwnershipTransferredDomainEvent>("pedagora.organization.ownership-transferred.v1");
                 registry.Register<OrganizationAdministrationUpdatedDomainEvent>("pedagora.organization.administration.updated.v1");
                 registry.Register<TrainingSiteCreatedDomainEvent>("pedagora.organization.training-site.created.v1");
                 registry.Register<TrainingSiteUpdatedDomainEvent>("pedagora.organization.training-site.updated.v1");
@@ -151,6 +152,7 @@ public static class DependencyInjection
         services.AddScoped<IOrganizationRepository, OrganizationRepository>();
         services.AddScoped<IBrandingRepository, BrandingRepository>();
         services.AddScoped<IOrganizationMemberRepository, OrganizationMemberRepository>();
+        services.AddScoped<IOwnershipTransferIntentRepository, OwnershipTransferIntentRepository>();
         services.AddScoped<IAccessInvitationRepository, AccessInvitationRepository>();
         services.AddAuthGateServiceClients();
         services.AddScoped<IApplicationIdentityAccess, AuthGateApplicationIdentityAccess>();

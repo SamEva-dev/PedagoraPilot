@@ -1,4 +1,3 @@
-using System.Text.Json;
 using DomainRelay.Abstractions;
 using Microsoft.AspNetCore.SignalR;
 using PedagoraPilot.Application.Common.Realtime;
@@ -10,7 +9,8 @@ public sealed class SignalRRealtimeNotificationHandler : INotificationHandler<Re
     public SignalRRealtimeNotificationHandler(IHubContext<NotificationsHub> hubContext) => _hubContext = hubContext;
     public async Task Handle(RealtimeDomainEventNotification notification, CancellationToken ct)
     {
-        using var payload = JsonDocument.Parse(notification.PayloadJson);
-        await _hubContext.Clients.Group(NotificationsHub.GroupName(notification.OrganizationId)).SendAsync("domainEvent", new { notification.EventId, notification.TypeKey, notification.OccurredOnUtc, Payload = payload.RootElement.Clone() }, ct);
+        if (notification.OrganizationId == Guid.Empty) return;
+        await _hubContext.Clients.Group(NotificationsHub.GroupName(notification.OrganizationId))
+            .SendAsync("domainEvent", WorkspaceRealtimeInvalidation.From(notification), ct);
     }
 }

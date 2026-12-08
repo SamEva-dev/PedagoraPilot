@@ -20,6 +20,12 @@ public sealed class OrganizationMemberConfiguration : IEntityTypeConfiguration<O
         b.Property(x => x.FirstName).HasMaxLength(120).IsRequired();
         b.Property(x => x.LastName).HasMaxLength(120).IsRequired();
         b.Property(x => x.IsActive).IsRequired();
+        b.Property(x => x.PendingRoleChangeFrom).HasMaxLength(200);
+        b.Property(x => x.PendingRoleChangeTo).HasMaxLength(200);
+        b.Property(x => x.AccessLifecycleState).HasMaxLength(32);
+        b.Property(x => x.AccessLifecycleRoles).HasMaxLength(2000);
+        b.Property(x => x.AccessLifecyclePrimaryRole).HasMaxLength(200);
+        b.Property(x => x.AccessLifecycleFrom).HasMaxLength(32);
         b.Property(x => x.CreatedAtUtc).IsRequired();
         b.Property(x => x.UpdatedAtUtc).IsRequired();
         b.Property(x => x.Version).IsConcurrencyToken();

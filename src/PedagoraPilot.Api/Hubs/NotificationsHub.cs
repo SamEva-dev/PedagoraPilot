@@ -7,8 +7,8 @@ public sealed class NotificationsHub : Hub
 {
     public override async Task OnConnectedAsync()
     {
-        var rawOrganizationId = Context.User?.FindFirst("organization_id")?.Value ?? Context.User?.FindFirst("org_id")?.Value;
-        if (!Guid.TryParse(rawOrganizationId, out var organizationId) || organizationId == Guid.Empty)
+        if (!WorkspaceRealtimePolicy.TryReadSubject(Context.User, out _) ||
+            !WorkspaceRealtimePolicy.TryReadOrganization(Context.User, out var organizationId))
         {
             Context.Abort();
             throw new HubException("realtime.organization_required");

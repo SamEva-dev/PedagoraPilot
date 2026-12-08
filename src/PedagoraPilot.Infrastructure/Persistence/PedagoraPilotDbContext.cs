@@ -79,6 +79,7 @@ public sealed class PedagoraPilotDbContext : DbContext
     public DbSet<RemoteWorkActivity> RemoteWorkActivities => Set<RemoteWorkActivity>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<OrganizationMember> OrganizationMembers => Set<OrganizationMember>();
+    public DbSet<OwnershipTransferIntent> OwnershipTransferIntents => Set<OwnershipTransferIntent>();
     public DbSet<AccessInvitation> AccessInvitations => Set<AccessInvitation>();
     public DbSet<OrganizationAdministratorProfile> OrganizationAdministratorProfiles => Set<OrganizationAdministratorProfile>();
     public DbSet<OrganizationDirectionProfile> OrganizationDirectionProfiles => Set<OrganizationDirectionProfile>();

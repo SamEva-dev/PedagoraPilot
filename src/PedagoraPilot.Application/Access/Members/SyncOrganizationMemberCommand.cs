@@ -43,6 +43,11 @@ public sealed class SyncOrganizationMemberCommandHandler(
             if (member is not null)
                 throw new ConflictApplicationException("REGISTRATION_STATE_CHANGED");
         }
+        // This legacy synchronization has no remote lifecycle version. It cannot safely
+        // overwrite a membership managed by the explicit guarded lifecycle, including
+        // after reactivation. Acknowledge the persisted product state, not the stale payload.
+        if (member is { AccessLifecycleState: not null })
+            return new ProvisionOrganizationMemberResponse(member.Id.Value, member.AuthGateUserId, member.IsActive ? "Active" : "Inactive");
         if (member is null)
         {
             member = PedagoraPilot.Domain.Access.OrganizationMember.Create(

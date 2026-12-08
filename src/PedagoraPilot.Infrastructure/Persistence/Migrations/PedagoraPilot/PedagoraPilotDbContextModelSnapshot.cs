@@ -284,6 +284,22 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AccessLifecycleFrom")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("AccessLifecyclePrimaryRole")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("AccessLifecycleRoles")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("AccessLifecycleState")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<Guid>("AuthGateUserId")
                         .HasColumnType("uuid");
 
@@ -311,6 +327,14 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("PendingRoleChangeFrom")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("PendingRoleChangeTo")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -326,6 +350,89 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                     b.HasIndex("OrganizationId", "Email");
 
                     b.ToTable("organization_members", "organization");
+                });
+
+            modelBuilder.Entity("PedagoraPilot.Domain.Access.OwnershipTransferIntent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AppId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ExpectedOwnerRole")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ExpectedTargetRole")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTimeOffset?>("IamCancelledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("IamCommittedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PreviousOwnerRole")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<int>("State")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("TargetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ownership_transfer_active_organization")
+                        .HasFilter("\"State\" IN (0, 1)");
+
+                    b.HasIndex("TargetId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ownership_transfer_active_target")
+                        .HasFilter("\"State\" IN (0, 1)");
+
+                    b.HasIndex("State", "UpdatedAtUtc", "Id")
+                        .HasDatabaseName("IX_ownership_transfer_recovery");
+
+                    b.ToTable("ownership_transfer_intents", "organization", t =>
+                        {
+                            t.HasCheckConstraint("CK_ownership_transfer_distinct_users", "\"ActorId\" <> \"TargetId\"");
+
+                            t.HasCheckConstraint("CK_ownership_transfer_positive_version", "\"Version\" > 0");
+
+                            t.HasCheckConstraint("CK_ownership_transfer_state_dates", "(\"State\" = 0 AND \"IamCancelledAtUtc\" IS NULL AND \"IamCommittedAtUtc\" IS NULL AND \"CompletedAtUtc\" IS NULL) OR (\"State\" = 1 AND \"IamCancelledAtUtc\" IS NULL AND \"IamCommittedAtUtc\" IS NOT NULL AND \"CompletedAtUtc\" IS NULL) OR (\"State\" = 2 AND \"IamCancelledAtUtc\" IS NULL AND \"IamCommittedAtUtc\" IS NOT NULL AND \"CompletedAtUtc\" IS NOT NULL) OR (\"State\" = 3 AND \"IamCancelledAtUtc\" IS NOT NULL AND \"IamCommittedAtUtc\" IS NULL AND \"CompletedAtUtc\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_ownership_transfer_valid_ids", "\"Id\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"OrganizationId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"ActorId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"TargetId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
                 });
 
             modelBuilder.Entity("PedagoraPilot.Domain.Access.PedagogicalManagerProfile", b =>
@@ -3470,6 +3577,15 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                         .IsUnique();
 
                     b.ToTable("idempotency_requests", "integration");
+                });
+
+            modelBuilder.Entity("PedagoraPilot.Domain.Access.OwnershipTransferIntent", b =>
+                {
+                    b.HasOne("PedagoraPilot.Domain.Organizations.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("PedagoraPilot.Domain.Certification.CertificationAssessment", b =>

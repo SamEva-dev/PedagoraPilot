@@ -31,7 +31,8 @@ public sealed class AuthGateApplicationIdentityAccess(IHttpClientFactory httpCli
             requirePasswordChange = false,
             request.EmailConfirmed,
             expectedOidcSubject = request.ExpectedOidcSubject,
-            reactivateRevokedMembership = request.ReactivateRevokedMembership
+            reactivateRevokedMembership = request.ReactivateRevokedMembership,
+            rejectExistingIdentity = request.RejectExistingIdentity
         }, cancellationToken);
         response.EnsureSuccessStatusCode();
         var dto = await response.Content.ReadFromJsonAsync<Response>(cancellationToken: cancellationToken)

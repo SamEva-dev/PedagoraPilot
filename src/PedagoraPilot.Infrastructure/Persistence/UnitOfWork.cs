@@ -1,3 +1,5 @@
+using System.Data;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using PedagoraPilot.Application.Abstractions.Persistence;
 
@@ -23,5 +25,16 @@ public sealed class UnitOfWork : IUnitOfWork
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
             throw;
         }
+    }
+    public async Task<T> ExecuteInSerializableTransactionAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken = default)
+    {
+        // A nested transaction could silently run under weaker isolation. Each saga phase has its own scope.
+        if (_dbContext.Database.CurrentTransaction is not null)
+            throw new InvalidOperationException("Ownership transfer requires a fresh transaction.");
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
+        var result = await operation(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        // Disposal rolls back an uncommitted transaction, including cancellation.
+        return result;
     }
 }

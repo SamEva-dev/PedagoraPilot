@@ -58,9 +58,34 @@ internal static class DeaReferentialPublicationGuard
             var competencyNumbers = root.GetProperty("competencies").EnumerateArray()
                 .Select(x => x.GetProperty("number").GetInt32()).ToHashSet();
             if (competencyNumbers.Count != 11 || !Enumerable.Range(1, 11).All(competencyNumbers.Contains)
-                || !root.GetProperty("modules").EnumerateArray().All(HasExpectedModuleLinks))
+                || !root.GetProperty("modules").EnumerateArray().All(HasExpectedModuleLinks)
+                || !root.GetProperty("modules").EnumerateArray().All(HasExpectedModuleHours)
+                || !HasExpectedBlockDistribution(root.GetProperty("blocks"))
+                || !root.GetProperty("stages").EnumerateArray().Select(x => x.GetProperty("hours").GetInt32())
+                    .OrderBy(x => x).SequenceEqual(new[] { 70, 70, 105 }))
                 throw new ConflictApplicationException("DEA_REFERENTIAL_STRUCTURE_INCOMPLETE");
         }
+    }
+
+    // Full training curriculum: arrêté du 11 avril 2022, annexes II and III.
+    // These are publication-only checks; draft saves remain progressive.
+    private static readonly int[] ExpectedModuleHours = [70, 70, 35, 105, 105, 7, 21, 35, 35, 70];
+    private static readonly int[][] ExpectedBlocks = [[1, 2, 3], [4, 5], [6, 7], [8, 9], [10, 11]];
+
+    private static bool HasExpectedModuleHours(JsonElement module)
+    {
+        var number = module.GetProperty("number").GetInt32();
+        return number is >= 1 and <= 10 && module.GetProperty("hours").GetInt32() == ExpectedModuleHours[number - 1];
+    }
+
+    private static bool HasExpectedBlockDistribution(JsonElement blocks)
+    {
+        // Codes and order are local authoring conventions. Check the five exact sets,
+        // not an assumed code format. Labels and stage type semantics require human review.
+        var actual = blocks.EnumerateArray().Select(b => b.GetProperty("competencyNumbers")
+            .EnumerateArray().Select(x => x.GetInt32()).ToHashSet()).ToArray();
+        return actual.Length == ExpectedBlocks.Length
+            && ExpectedBlocks.All(expected => actual.Count(group => group.SetEquals(expected)) == 1);
     }
 
     // DEA-DATA-001 / RNCP36542 mapping, by pedagogical number (not by display code).

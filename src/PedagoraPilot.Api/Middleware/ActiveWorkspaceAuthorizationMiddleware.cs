@@ -26,7 +26,7 @@ public sealed class ActiveWorkspaceAuthorizationMiddleware(RequestDelegate next)
     {
         var path = context.Request.Path;
         var isBusiness = path.StartsWithSegments("/api/v1", StringComparison.OrdinalIgnoreCase) ||
-                         path.StartsWithSegments("/hubs/notifications", StringComparison.OrdinalIgnoreCase);
+                         path.StartsWithSegments(configuration["Realtime:HubPath"] ?? "/hubs/notifications", StringComparison.OrdinalIgnoreCase);
         if (!isBusiness || !current.IsAuthenticated ||
             context.GetEndpoint()?.Metadata.GetMetadata<IAllowAnonymous>() is not null ||
             // Organization discovery and OIDC bootstrap precede tenant selection.

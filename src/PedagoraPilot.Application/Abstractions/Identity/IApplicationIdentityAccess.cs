@@ -9,7 +9,8 @@ public sealed record EnsureApplicationIdentityRequest(
     string? InitialPassword,
     bool EmailConfirmed,
     Guid? ExpectedOidcSubject = null,
-    bool ReactivateRevokedMembership = false);
+    bool ReactivateRevokedMembership = false,
+    bool RejectExistingIdentity = false);
 
 public sealed record EnsureApplicationIdentityResult(Guid UserId, bool ExistingIdentity, bool AccessActive);
 
