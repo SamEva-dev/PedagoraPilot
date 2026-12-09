@@ -97,6 +97,10 @@ public sealed class CreateReferentialVersionCommandHandler(IReferentialRepositor
             TenantScope.Ensure(current, p.OrganizationId.Value);
         else
             TenantScope.RequirePlatform(current);
+        // Source-free initialization affects the whole training catalogue. A contextual
+        // grant must not become an organization-wide write by omitting SourceVersionId.
+        if (!r.SourceVersionId.HasValue && current.HasContextualScopeRestrictions)
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         if (await versions.VersionExistsAsync(r.ReferentialId, r.Version.Trim(), ct))
             throw new ConflictApplicationException(ErrorKeys.ReferentialVersionAlreadyExists);
 

@@ -350,6 +350,46 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         }
     }
 
+    [Fact]
+    public async Task Source_free_initialization_is_org_wide_and_preserves_existing_version()
+    {
+        await using var db = fixture.CreateContext();
+        var family = await db.ProgramFamilies.SingleOrDefaultAsync(x => x.Code == "ROAD_EDUCATION");
+        if (family is null)
+        {
+            family = ProgramFamily.Create("ROAD_EDUCATION", "Road education", "ph-book");
+            db.ProgramFamilies.Add(family);
+        }
+        var organizationId = Guid.NewGuid();
+        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, [], organizationId: organizationId);
+        var referential = Referential.Create(program.Id, $"R{Guid.NewGuid():N}"[..12], "Referential");
+        var old = ReferentialVersion.CreateDraft(referential.Id, "old", "RNCP41862", new DateOnly(2026, 10, 1), 120, 0, 0, []);
+        old.Publish(DateTime.UtcNow);
+        db.TrainingPrograms.Add(program);
+        db.Referentials.Add(referential);
+        db.ReferentialVersions.Add(old);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        CreateReferentialVersionCommandHandler Handler(ICurrentUser actor) => new(
+            new ReferentialRepository(db), new ReferentialVersionRepository(db), new TrainingProgramRepository(db),
+            new ProgramFamilyRepository(db), new DeaReferentialStructureRepository(db), actor,
+            new ProgramOfferingRepository(db), new TrainingSiteRepository(db), new CompetencyDefinitionRepository(db),
+            new PedagogicalTopicRepository(db), new WorkplaceActivityDefinitionRepository(db),
+            new WorkplaceDocumentRequirementRepository(db), new CertificationSchemeRepository(db));
+        var command = new CreateReferentialVersionCommand(referential.Id, "new", "RNCP41862", new DateOnly(2026, 12, 9), 120, 58, 0, [], null, null);
+        Func<Task> restricted = () => Handler(new TestCurrentUser(organizationId, restricted: true)).Handle(command, CancellationToken.None);
+        await restricted.Should().ThrowAsync<ForbiddenApplicationException>();
+        Func<Task> foreign = () => Handler(new TestCurrentUser(Guid.NewGuid())).Handle(command, CancellationToken.None);
+        await foreign.Should().ThrowAsync<ForbiddenApplicationException>();
+        var created = await Handler(new TestCurrentUser(organizationId)).Handle(command, CancellationToken.None);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        (await db.CompetencyDefinitions.CountAsync(x => x.ReferentialVersionId == created.Id)).Should().Be(13);
+        (await db.CompetencyDefinitions.CountAsync(x => x.ReferentialVersionId == old.Id)).Should().Be(0);
+        (await db.ReferentialVersions.SingleAsync(x => x.Id == created.Id)).Status.Should().Be(ReferentialVersionStatus.Draft);
+        (await db.ReferentialVersions.SingleAsync(x => x.Id == old.Id)).Status.Should().Be(ReferentialVersionStatus.Active);
+    }
+
     private sealed class TestCurrentUser(Guid organizationId, bool restricted = false, Guid? siteId = null, Guid? programId = null) : ICurrentUser
     {
         public bool IsAuthenticated => true;
