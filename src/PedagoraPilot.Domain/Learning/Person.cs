@@ -49,6 +49,21 @@ public sealed class Person : AggregateRoot<PersonId>
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
+    public void UpdateLearnerContact(string? phone, DateOnly? birthDate, Guid organizationId)
+    {
+        if (organizationId == Guid.Empty) throw new DomainException("AUTH_FORBIDDEN");
+        if (phone?.Trim().Length > 40) throw new DomainException("LEARNER_CONTACT_PHONE_INVALID");
+        if (birthDate.HasValue && birthDate.Value > DateOnly.FromDateTime(DateTime.UtcNow))
+            throw new DomainException("LEARNER_CONTACT_BIRTH_DATE_INVALID");
+        var normalizedPhone = Optional(phone, 40);
+        if (Phone == normalizedPhone && BirthDate == birthDate) return;
+        Phone = normalizedPhone;
+        BirthDate = birthDate;
+        UpdatedAtUtc = DateTime.UtcNow;
+        Version++;
+        RaiseDomainEvent(new LearnerContactUpdatedDomainEvent(Id, organizationId));
+    }
+
     private static string NormalizeEmail(string value)
     {
         var email = Required(value, "PERSON_EMAIL_REQUIRED", 256).ToLowerInvariant();

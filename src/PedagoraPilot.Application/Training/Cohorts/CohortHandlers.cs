@@ -122,7 +122,7 @@ public sealed class UpdateCohortCommandHandler(ICohortRepository cohorts, IProgr
         var offering = await offerings.GetByIdAsync(cohort.ProgramOfferingId, false, ct)
             ?? throw new NotFoundApplicationException(ErrorKeys.ProgramOfferingNotFound);
         ContextualScope.EnsureCanManageCohort(current, cohort.SiteId, offering.ProgramId, cohort.Id.Value);
-        if (!Enum.TryParse<CohortStatus>(request.Status, true, out var status))
+        if (!Enum.TryParse<CohortStatus>(request.Status, true, out var status) || !Enum.IsDefined(status))
             throw new ValidationApplicationException(ErrorKeys.CohortStatusInvalid);
         await cohorts.LockForEnrollmentCapacityAsync(cohort.Id, ct);
         cohort = await cohorts.GetByIdAsync(request.Id, true, ct)

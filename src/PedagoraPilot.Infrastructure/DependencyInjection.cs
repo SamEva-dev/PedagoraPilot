@@ -81,6 +81,7 @@ public static class DependencyInjection
                 registry.Register<CohortDeletedDomainEvent>("pedagora.training.cohort.deleted.v1");
                 registry.Register<CohortTrainerAssignmentChangedDomainEvent>("pedagora.training.cohort-trainer-assignment.changed.v1");
                 registry.Register<PersonCreatedDomainEvent>("pedagora.learning.person.created.v1");
+                registry.Register<LearnerContactUpdatedDomainEvent>("pedagora.learning.person.contact-updated.v1");
                 registry.Register<LearnerProfileCreatedDomainEvent>("pedagora.learning.learner-profile.created.v1");
                 registry.Register<EnrollmentCreatedDomainEvent>("pedagora.training.enrollment.created.v1");
                 registry.Register<EnrollmentStatusChangedDomainEvent>("pedagora.training.enrollment.status-changed.v1");
