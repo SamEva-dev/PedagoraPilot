@@ -64,10 +64,17 @@ public sealed class LearningProgressController(IMediator mediator) : ControllerB
     public Task<LearnerTopicProgressDto> SavePreparation(Guid enrollmentId, Guid topicId, [FromBody] SaveTopicPreparationRequest request, CancellationToken ct)
         => mediator.Send(new SaveTopicPreparationCommand(new EnrollmentId(enrollmentId), new PedagogicalTopicId(topicId), request.Content, request.Submit), ct);
 
+    [HttpGet("organizations/{organizationId:guid}/modules/driving/status")]
+    [HasPermission(PedagoraPilotPermissionCodes.Driving.View)]
+    [DrivingModuleGuard]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public IActionResult DrivingStatus(Guid organizationId) => Ok(new { enabled = true });
+
     [HttpGet("enrollments/{enrollmentId:guid}/driving-evaluations")]
     [HasPermission(PedagoraPilotPermissionCodes.Driving.View)]
     public Task<IReadOnlyCollection<DrivingEvaluationDto>> GetDriving(Guid enrollmentId, CancellationToken ct) => mediator.Send(new GetDrivingEvaluationsQuery(new EnrollmentId(enrollmentId)), ct);
     [HttpPost("enrollments/{enrollmentId:guid}/driving-evaluations")]
+    [DrivingModuleGuard]
     [HasPermission(PedagoraPilotPermissionCodes.Driving.Manage)]
     public Task<DrivingEvaluationDto> RecordDriving(Guid enrollmentId, [FromBody] RecordDrivingEvaluationRequest request, CancellationToken ct) => mediator.Send(new RecordDrivingEvaluationCommand(new EnrollmentId(enrollmentId), new CompetencyDefinitionId(request.CompetencyDefinitionId), request.TrainingSessionId.HasValue ? new TrainingSessionId(request.TrainingSessionId.Value) : null, request.EvaluatedAtUtc, request.TrainerAuthGateUserId, request.TrainerDisplayName, request.Subject, request.Positive, request.Difficulty, request.NextGoal, request.FreeObservation, request.Criteria), ct);
 }
