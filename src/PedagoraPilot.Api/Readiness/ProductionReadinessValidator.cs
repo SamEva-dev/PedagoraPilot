@@ -8,6 +8,17 @@ public sealed class ProductionReadinessValidator(IConfiguration configuration, I
         if (!environment.IsProduction())
             return ValidateOptionsResult.Success;
         var failures = new List<string>();
+        // QA flags must never be enabled in production, including inconsistent partial overrides.
+        foreach (var key in new[]
+        {
+            "QA:Enabled", "QA:BypassInvitationAcceptance", "QA:BypassEmailDelivery",
+            "QA:AutoConfirmAttendance", "QA:InvitationRecoveryEnabled",
+            "AccessInvitations:BypassEmailAcceptance"
+        })
+        {
+            if (configuration.GetValue<bool>(key))
+                failures.Add($"{key} must be false in Production.");
+        }
         var authGate = configuration["AuthGate:BaseUrl"];
         var scanner = configuration["Storage:SecurityScanner:Provider"];
         var storage = configuration["Storage:Provider"];

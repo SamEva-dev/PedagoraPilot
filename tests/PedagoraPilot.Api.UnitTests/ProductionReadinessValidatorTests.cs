@@ -49,6 +49,31 @@ public sealed class ProductionReadinessValidatorTests
         validator.Validate(null, new ProductionReadinessOptions()).Succeeded.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("QA:Enabled")]
+    [InlineData("QA:BypassInvitationAcceptance")]
+    [InlineData("QA:BypassEmailDelivery")]
+    [InlineData("QA:AutoConfirmAttendance")]
+    [InlineData("QA:InvitationRecoveryEnabled")]
+    [InlineData("AccessInvitations:BypassEmailAcceptance")]
+    public void Production_rejects_each_qa_flag_even_when_others_are_disabled(string key)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["AuthGate:BaseUrl"] = "https://auth.example.com",
+            ["Storage:Provider"] = "S3",
+            ["Storage:SecurityScanner:Provider"] = "ClamAV",
+            ["Brevo:EnableSending"] = "true",
+            ["Cors:AllowedOrigins:0"] = "https://pedagora.example.com",
+            [key] = "true"
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var prod = new ProductionReadinessValidator(configuration, new TestHostEnvironment(Environments.Production));
+        prod.Validate(null, new ProductionReadinessOptions()).Failures.Should().Contain($"{key} must be false in Production.");
+        var staging = new ProductionReadinessValidator(configuration, new TestHostEnvironment(Environments.Staging));
+        staging.Validate(null, new ProductionReadinessOptions()).Succeeded.Should().BeTrue();
+    }
+
     private sealed class TestHostEnvironment(string environmentName) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = environmentName;
