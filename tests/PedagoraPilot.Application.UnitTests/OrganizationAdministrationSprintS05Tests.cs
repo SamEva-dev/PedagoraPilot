@@ -40,6 +40,37 @@ public sealed class OrganizationAdministrationSprintS05Tests
         await action.Should().ThrowAsync<ForbiddenApplicationException>();
     }
 
+    [Theory]
+    [InlineData("FR", "ABC", "", "ORGANIZATION_POSTAL_CODE_INVALID")]
+    [InlineData("FR", "0600", "", "ORGANIZATION_POSTAL_CODE_INVALID")]
+    [InlineData("FR", "06000", "https://invalid", "ORGANIZATION_WEBSITE_INVALID")]
+    [InlineData("FR", "06000", "javascript:alert(1)", "ORGANIZATION_WEBSITE_INVALID")]
+    [InlineData("FR", "06000", "https://user@example.com", "ORGANIZATION_WEBSITE_INVALID")]
+    public async Task Invalid_contact_fields_are_rejected_before_mutation(string country, string postal, string website, string error)
+    {
+        var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
+        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id));
+        var before = org.Version;
+        var request = Request(before) with { Country = country, PostalCode = postal, Website = website };
+        var action = () => handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, request), CancellationToken.None);
+        (await action.Should().ThrowAsync<ValidationApplicationException>()).Which.ErrorKey.Should().Be(error);
+        org.Version.Should().Be(before);
+    }
+
+    [Theory]
+    [InlineData("FR", "06000", "https://example.com")]
+    [InlineData("GB", "SW1A 1AA", "https://example.com")]
+    [InlineData("FR", "", "")]
+    public async Task Valid_optional_contact_fields_are_saved(string country, string postal, string website)
+    {
+        var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
+        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id));
+        var saved = await handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id,
+            Request(org.Version) with { Country = country, PostalCode = postal, Website = website }), CancellationToken.None);
+        saved.PostalCode.Should().Be(postal);
+        saved.Website.Should().Be(website);
+    }
+
     private static UpdateOrganizationAdministrationRequest Request(uint? expectedVersion) => new(
         "Centre S05", "S05", "", "", "", "", "", "FR", "owner@domain.test", "", "", "",
         "#1456A0", "#F59E0B", "", "Centre", false, true, ["planning"],

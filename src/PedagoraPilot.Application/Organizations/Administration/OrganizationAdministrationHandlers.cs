@@ -90,6 +90,7 @@ public sealed class UpdateOrganizationAdministrationCommandHandler(
             throw new ConflictApplicationException(ErrorKeys.ConcurrencyConflict);
         if (string.IsNullOrWhiteSpace(r.LegalName))
             throw new ValidationApplicationException("ORGANIZATION_LEGAL_NAME_REQUIRED");
+        OrganizationContactValidation.Validate(r.Country, r.PostalCode, r.Website);
         organization.UpdateAdministration(
             r.LegalName, r.ShortName, r.Siret, r.TrainingDeclarationNumber, r.Address, r.PostalCode,
             r.City, r.Country, r.Email, r.Phone, r.Website, r.ManagerName,
