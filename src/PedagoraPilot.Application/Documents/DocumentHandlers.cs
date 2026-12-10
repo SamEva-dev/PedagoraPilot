@@ -91,7 +91,8 @@ internal static class DocumentApplication
         var profile = await learnerProfiles.Query(false).SingleOrDefaultAsync(x => x.AuthGateUserId == current.UserId.Value, ct);
         if (profile is null)
             throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
-        var ownsEnrollment = await enrollments.Query(false).AnyAsync(x => x.LearnerProfileId == profile.Id && x.Id.Value == document.OwnerId.Value, ct);
+        var enrollmentId = new EnrollmentId(document.OwnerId.Value);
+        var ownsEnrollment = await enrollments.Query(false).AnyAsync(x => x.LearnerProfileId == profile.Id && x.Id == enrollmentId, ct);
         if (!ownsEnrollment)
             throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
     }
@@ -118,7 +119,9 @@ public sealed class GetDocumentsQueryHandler(IDocumentRepository documents, Docu
             if (!current.UserId.HasValue)
                 return[];
             var profile = await learnerProfiles.Query(false).SingleOrDefaultAsync(x => x.AuthGateUserId == current.UserId.Value, ct);
-            var enrollmentIds = profile is null ? Array.Empty<Guid>() : await enrollments.Query(false).Where(x => x.LearnerProfileId == profile.Id).Select(x => x.Id.Value).ToArrayAsync(ct);
+            var enrollmentIds = profile is null ? Array.Empty<Guid>() : (await enrollments.Query(false)
+                .Where(x => x.LearnerProfileId == profile.Id).Select(x => x.Id).ToArrayAsync(ct))
+                .Select(x => x.Value).ToArray();
             query = query.Where(x => x.Visibility == DocumentVisibility.All || (x.Visibility == DocumentVisibility.Student && x.OwnerType == DocumentOwnerType.Enrollment && x.OwnerId.HasValue && enrollmentIds.Contains(x.OwnerId.Value)));
         }
 
@@ -173,14 +176,28 @@ public sealed class UploadDocumentCommandHandler(IDocumentRepository documents, 
         await contextualAccess.EnsureCanManageTargetAsync(request.SiteId, request.ProgramId, request.CohortId, ct);
         if (request.SiteId.HasValue && !await sites.Query(false).AnyAsync(x => x.Id == request.SiteId.Value && x.OrganizationId == organizationId, ct))
             throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
-        if (request.CohortId.HasValue && !await cohorts.Query(false).AnyAsync(x => x.Id.Value == request.CohortId.Value && x.OrganizationId == organizationId && (!request.SiteId.HasValue || x.SiteId == request.SiteId.Value), ct))
-            throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
-        if (request.ProgramId.HasValue && !await (from offering in offerings.Query(false)
-            join site in sites.Query(false) on offering.SiteId equals site.Id
-            where offering.ProgramId == request.ProgramId.Value && site.OrganizationId == organizationId
-                && (!request.SiteId.HasValue || site.Id == request.SiteId.Value)
-            select offering.Id).AnyAsync(ct))
-            throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
+        if (request.CohortId.HasValue)
+        {
+            // EF maps the whole strongly typed identifier through a value converter.
+            // Accessing its Value member in a SQL predicate is not translatable.
+            var cohortId = new CohortId(request.CohortId.Value);
+            var cohortQuery = cohorts.Query(false).Where(x => x.Id == cohortId && x.OrganizationId == organizationId);
+            if (request.SiteId is Guid siteId)
+                cohortQuery = cohortQuery.Where(x => x.SiteId == siteId);
+            if (!await cohortQuery.AnyAsync(ct))
+                throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
+        }
+        if (request.ProgramId is Guid programId)
+        {
+            var programQuery = from offering in offerings.Query(false)
+                join site in sites.Query(false) on offering.SiteId equals site.Id
+                where offering.ProgramId == programId && site.OrganizationId == organizationId
+                select site.Id;
+            if (request.SiteId is Guid siteId)
+                programQuery = programQuery.Where(id => id == siteId);
+            if (!await programQuery.AnyAsync(ct))
+                throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
+        }
         if (ownerType != DocumentOwnerType.None && !await OwnerBelongsToOrganizationAsync(ownerType, request.OwnerId!.Value, organizationId, ct))
             throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
         if (!policy.IsAllowed(request.FileName, request.ContentType))
@@ -208,20 +225,27 @@ public sealed class UploadDocumentCommandHandler(IDocumentRepository documents, 
         }
     }
 
-    private async Task<bool> OwnerBelongsToOrganizationAsync(DocumentOwnerType type, Guid ownerId, Guid organizationId, CancellationToken ct) => type switch
+    private async Task<bool> OwnerBelongsToOrganizationAsync(DocumentOwnerType type, Guid ownerId, Guid organizationId, CancellationToken ct)
     {
-        DocumentOwnerType.Organization => ownerId == organizationId,
-        DocumentOwnerType.Site => await sites.Query(false).AnyAsync(x => x.Id == ownerId && x.OrganizationId == organizationId, ct),
-        DocumentOwnerType.Program => await (from offering in offerings.Query(false)
-            join site in sites.Query(false) on offering.SiteId equals site.Id
-            where offering.ProgramId == ownerId && site.OrganizationId == organizationId
-            select offering.Id).AnyAsync(ct),
-        DocumentOwnerType.Cohort => await cohorts.Query(false).AnyAsync(x => x.Id.Value == ownerId && x.OrganizationId == organizationId, ct),
-        DocumentOwnerType.Enrollment => await enrollments.Query(false).AnyAsync(x => x.Id.Value == ownerId && x.OrganizationId == organizationId, ct),
-        DocumentOwnerType.WorkplacePeriod => await periods.Query(false).AnyAsync(x => x.Id.Value == ownerId && x.OrganizationId == organizationId, ct),
-        DocumentOwnerType.CertificationCandidate => await candidates.Query(false).AnyAsync(x => x.Id.Value == ownerId && x.OrganizationId == organizationId, ct),
-        _ => false
-    };
+        var cohortId = new CohortId(ownerId);
+        var enrollmentId = new EnrollmentId(ownerId);
+        var periodId = new WorkplacePeriodId(ownerId);
+        var candidateId = new CertificationCandidateId(ownerId);
+        return type switch
+        {
+            DocumentOwnerType.Organization => ownerId == organizationId,
+            DocumentOwnerType.Site => await sites.Query(false).AnyAsync(x => x.Id == ownerId && x.OrganizationId == organizationId, ct),
+            DocumentOwnerType.Program => await (from offering in offerings.Query(false)
+                join site in sites.Query(false) on offering.SiteId equals site.Id
+                where offering.ProgramId == ownerId && site.OrganizationId == organizationId
+                select offering.Id).AnyAsync(ct),
+            DocumentOwnerType.Cohort => await cohorts.Query(false).AnyAsync(x => x.Id == cohortId && x.OrganizationId == organizationId, ct),
+            DocumentOwnerType.Enrollment => await enrollments.Query(false).AnyAsync(x => x.Id == enrollmentId && x.OrganizationId == organizationId, ct),
+            DocumentOwnerType.WorkplacePeriod => await periods.Query(false).AnyAsync(x => x.Id == periodId && x.OrganizationId == organizationId, ct),
+            DocumentOwnerType.CertificationCandidate => await candidates.Query(false).AnyAsync(x => x.Id == candidateId && x.OrganizationId == organizationId, ct),
+            _ => false
+        };
+    }
 }
 
 public sealed class ReplaceDocumentVersionCommandHandler(IDocumentRepository documents, IObjectStorage storage, IFileSecurityScanner securityScanner, IDocumentStoragePolicy policy, IObjectMapper mapper, ICurrentUser current, ITransactionCompensation compensation, DocumentContextualAccess contextualAccess) : IRequestHandler<ReplaceDocumentVersionCommand, DocumentDto>
