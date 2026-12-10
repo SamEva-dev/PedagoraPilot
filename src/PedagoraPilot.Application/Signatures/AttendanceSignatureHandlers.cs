@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using DomainRelay.Abstractions;
@@ -170,7 +170,7 @@ public sealed class RespondAttendanceSignatureCommandHandler(
 public sealed class GetAttendanceSignatureContentQueryHandler(
     ISignatureEnvelopeRepository repository, ICohortRepository cohorts,
     IProgramOfferingRepository offerings, ICohortTrainerAssignmentRepository assignments,
-    ICurrentUser current, IObjectMapper mapper)
+    ICurrentUser current, IObjectMapper mapper, IAttendanceSheetRepository sheets)
     : IRequestHandler<GetAttendanceSignatureContentQuery, SignatureContentDto>
 {
     public async Task<SignatureContentDto> Handle(GetAttendanceSignatureContentQuery request, CancellationToken ct)
@@ -188,11 +188,16 @@ public sealed class GetAttendanceSignatureContentQueryHandler(
                     current.HasPermission(PedagoraPilotPermissionCodes.Signatures.Supervise), envelope.Status))
                 throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         }
+        // Preserve the frozen evidence and its original response. A superseded sheet
+        // revision is historical, not a new signable document.
+        var sheet = await sheets.GetBySessionIdAsync(new TrainingSessionId(envelope.SourceId), false, ct);
+        var isObsolete = sheet is null || sheet.OrganizationId != envelope.OrganizationId
+            || sheet.CohortId.Value != envelope.CohortId || sheet.Version != envelope.SourceVersion;
         return new SignatureContentDto(SignatureDtoFactory.ToDto(envelope, mapper), envelope.SnapshotJson,
             envelope.ExpiresAtUtc, envelope.ViewedAtUtc, envelope.ResponseComment,
-            self && current.HasPermission(PedagoraPilotPermissionCodes.Signatures.Sign)
+            !isObsolete && self && current.HasPermission(PedagoraPilotPermissionCodes.Signatures.Sign)
                 && envelope.Status is (SignatureEnvelopeStatus.Pending or SignatureEnvelopeStatus.Viewed)
-                && envelope.ExpiresAtUtc > DateTimeOffset.UtcNow);
+                && envelope.ExpiresAtUtc > DateTimeOffset.UtcNow, IsObsolete: isObsolete);
     }
 }
 

@@ -9,7 +9,8 @@ public sealed record SignatureEnvelopeDto(Guid Id, Guid OrganizationId, Guid Coh
 
 /// <summary>Authenticated view of a frozen observation, NEVER raw private data in an email.</summary>
 public sealed record SignatureContentDto(SignatureEnvelopeDto Envelope, string SnapshotJson,
-    DateTimeOffset? ExpiresAtUtc, DateTimeOffset? ViewedAtUtc, string? ResponseComment, bool CanRespond);
+    DateTimeOffset? ExpiresAtUtc, DateTimeOffset? ViewedAtUtc, string? ResponseComment, bool CanRespond,
+    bool IsObsolete = false);
 public sealed record SignatureAcknowledgementRequest(bool Acknowledge, string? Comment);
 
 /// <summary>Only own recorded observations, with live enrollment references; never mock trainees.</summary>

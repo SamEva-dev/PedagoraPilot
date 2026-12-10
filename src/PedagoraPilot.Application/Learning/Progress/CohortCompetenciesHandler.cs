@@ -7,6 +7,7 @@ using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Application.Training.Learners;
 using PedagoraPilot.Contracts.Learning;
 using PedagoraPilot.Domain.Learning;
+using PedagoraPilot.Domain.Training;
 
 namespace PedagoraPilot.Application.Learning.Progress;
 
@@ -28,7 +29,8 @@ public sealed class GetCohortCompetenciesQueryHandler(
         await ContextualScope.EnsureCanViewCohortAsync(current, cohort, offerings, ct);
 
         var members = await enrollments.Query(false)
-            .Where(x => x.CohortId == cohort.Id && x.OrganizationId == cohort.OrganizationId)
+            .Where(x => x.CohortId == cohort.Id && x.OrganizationId == cohort.OrganizationId
+                && x.Status == EnrollmentStatus.Active)
             .OrderBy(x => x.EnrolledOn).ThenBy(x => x.Id)
             .Select(x => new { x.Id, x.LearnerProfileId }).ToListAsync(ct);
         if (members.Count == 0) return Array.Empty<CohortCompetencyRowDto>();

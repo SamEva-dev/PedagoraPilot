@@ -155,7 +155,9 @@ public sealed class GetCohortLearnersQueryHandler(ICohortRepository cohorts, IPr
         var cohort = await cohorts.GetByIdAsync(request.CohortId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
         TenantScope.Ensure(current, cohort.OrganizationId);
         await LearnerContextualAccess.EnsureCohortAsync(cohort, offerings, current, manage: false, ct);
-        var enrollmentQuery = enrollments.Query(false).Where(x => x.CohortId == request.CohortId);
+        // This roster feeds active pedagogical selectors. Historical records remain in reporting/detail.
+        var enrollmentQuery = enrollments.Query(false).Where(x => x.CohortId == request.CohortId
+            && x.OrganizationId == cohort.OrganizationId && x.Status == EnrollmentStatus.Active);
         if (LearnerSelfAccess.Applies(current))
         {
             var self = current.UserId.HasValue
