@@ -119,13 +119,7 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
             return;
         }
 
-        var defaults = roles.SelectMany(PedagoraPilotRolePermissionDefaults.GetPermissions)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var explicitAllows = authority.ExplicitAllowOverrides.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var grants = authority.Permissions
-            .Where(p => !p.StartsWith("pedagora.scope.", StringComparison.OrdinalIgnoreCase) &&
-                (defaults.Contains(p) || explicitAllows.Contains(p)))
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var grants = EffectiveProductGrantPolicy.Resolve(roles, authority.Permissions, authority.ExplicitAllowOverrides);
 
         string[] scopes;
         try
@@ -156,7 +150,7 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
         };
         claims.AddRange(grants.Select(p => new Claim("permissions", p)));
         claims.AddRange(scopes.Select(p => new Claim("permissions", p)));
-        if (BusinessCohortScopeResolver.Applies(roles))
+        if (BusinessCohortScopeResolver.Applies(roles) || EffectiveProductGrantPolicy.IsReadOnlyOnly(roles))
             claims.AddRange(roles.Select(r => new Claim("roles", r)));
         // Preserve only the verified token identifier for the shared hub lease binding.
         // It carries no business permission and must never be taken from query parameters.
@@ -164,6 +158,10 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
             verified.Principal.FindFirst("jti") is { } tokenId)
             claims.Add(new Claim("jti", tokenId.Value));
         context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "AuthGateOidcBusiness", "sub", "role"));
+        // /me must expose the same verified product roles as OIDC bootstrap,
+        // including directors/owners whose roles were deliberately omitted from
+        // the handler principal. This request-local projection is UI data only.
+        context.Items[typeof(VerifiedWorkspaceUiRoles)] = new VerifiedWorkspaceUiRoles(subject, organizationId, roles.ToArray());
         await next(context);
     }
 

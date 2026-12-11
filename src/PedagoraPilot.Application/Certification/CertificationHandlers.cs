@@ -25,7 +25,7 @@ internal static class CertMap
 public sealed class GetCertificationSchemesQueryHandler(ICertificationSchemeRepository repo, ICurrentUser current,
     IReferentialVersionRepository versions, IReferentialRepository referentials,
     IProgramOfferingRepository offerings, ITrainingSiteRepository sites,
-    ICertificationExamSessionRepository examSessions, IJuryAssignmentRepository juries) : IRequestHandler<GetCertificationSchemesQuery, IReadOnlyCollection<CertificationSchemeDto>>
+    ICertificationExamSessionRepository examSessions, IJuryAssignmentRepository juries, IOrganizationMemberRepository members, IConfiguration configuration) : IRequestHandler<GetCertificationSchemesQuery, IReadOnlyCollection<CertificationSchemeDto>>
 {
     public async Task<IReadOnlyCollection<CertificationSchemeDto>> Handle(GetCertificationSchemesQuery r, CancellationToken ct)
     {
@@ -34,16 +34,19 @@ public sealed class GetCertificationSchemesQueryHandler(ICertificationSchemeRepo
         if (CertificationActorAccess.HasJuryCapability(current)
             && !current.HasPermission(PedagoraPilotPermissionCodes.Certification.Manage))
         {
-            if (!current.UserId.HasValue || !organizationId.HasValue) return Array.Empty<CertificationSchemeDto>();
+            if (!current.UserId.HasValue || !organizationId.HasValue ||
+                !await CertificationActorAccess.HasActiveJuryRoleAsync(members, organizationId.Value, current.UserId.Value, ct))
+                return Array.Empty<CertificationSchemeDto>();
             var assignmentSessionIds = await juries.Query(false)
                 .Where(x => x.OrganizationId == organizationId.Value && x.AuthGateUserId == current.UserId.Value)
                 .Select(x => x.ExamSessionId).ToArrayAsync(ct);
             var assignedSessions = await examSessions.Query(false)
                 .Where(x => x.OrganizationId == organizationId.Value && assignmentSessionIds.Contains(x.Id))
                 .ToListAsync(ct);
-            // Scheme access is narrowed to assigned sessions; evaluation access is
-            // independently checked against the configured window by its handler.
-            var ids = assignedSessions.Select(x => x.SchemeId).Distinct().ToArray();
+            var nowUtc = DateTimeOffset.UtcNow;
+            var window = new JuryAccessWindowPolicy(configuration);
+            var ids = assignedSessions.Where(x => window.Allows(x, nowUtc))
+                .Select(x => x.SchemeId).Distinct().ToArray();
             q = q.Where(x => ids.Contains(x.Id));
         }
         else if (organizationId.HasValue)
@@ -67,7 +70,7 @@ public sealed class GetCertificationSchemesQueryHandler(ICertificationSchemeRepo
     }
 }
 
-public sealed class GetCertificationExamSessionsQueryHandler(ICertificationExamSessionRepository repo, ICohortRepository cohorts, IProgramOfferingRepository offerings, IJuryAssignmentRepository juries, ICurrentUser current, IConfiguration configuration) : IRequestHandler<GetCertificationExamSessionsQuery, IReadOnlyCollection<CertificationExamSessionDto>>
+public sealed class GetCertificationExamSessionsQueryHandler(ICertificationExamSessionRepository repo, ICohortRepository cohorts, IProgramOfferingRepository offerings, IJuryAssignmentRepository juries, IOrganizationMemberRepository members, ICurrentUser current, IConfiguration configuration) : IRequestHandler<GetCertificationExamSessionsQuery, IReadOnlyCollection<CertificationExamSessionDto>>
 {
     public async Task<IReadOnlyCollection<CertificationExamSessionDto>> Handle(GetCertificationExamSessionsQuery r, CancellationToken ct)
     {
@@ -86,7 +89,9 @@ public sealed class GetCertificationExamSessionsQueryHandler(ICertificationExamS
             rows = await CertificationContextualAccess.FilterSessionsAsync(rows, cohorts, offerings, current, ct);
         if (juryOnly)
         {
-            if (!current.UserId.HasValue || !organizationId.HasValue) return Array.Empty<CertificationExamSessionDto>();
+            if (!current.UserId.HasValue || !organizationId.HasValue ||
+                !await CertificationActorAccess.HasActiveJuryRoleAsync(members, organizationId.Value, current.UserId.Value, ct))
+                return Array.Empty<CertificationExamSessionDto>();
             var assignedIds = await juries.Query(false)
                 .Where(x => x.OrganizationId == current.OrganizationId && x.AuthGateUserId == current.UserId.Value)
                 .Select(x => x.ExamSessionId)
@@ -140,6 +145,7 @@ public sealed class GetCertificationCandidatesQueryHandler(
     ILearnerProfileRepository learnerProfiles,
     IPersonRepository people,
     IJuryAssignmentRepository juries,
+    IOrganizationMemberRepository members,
     ICurrentUser current, IConfiguration configuration) : IRequestHandler<GetCertificationCandidatesQuery, IReadOnlyCollection<CertificationCandidateDto>>
 {
     public async Task<IReadOnlyCollection<CertificationCandidateDto>> Handle(GetCertificationCandidatesQuery r, CancellationToken ct)
@@ -148,23 +154,24 @@ public sealed class GetCertificationCandidatesQueryHandler(
         TenantScope.Ensure(current, session.OrganizationId);
         if (CertificationActorAccess.HasJuryCapability(current)
             && !current.HasPermission(PedagoraPilotPermissionCodes.Certification.Manage))
-            await CertificationActorAccess.EnsureJuryAssignmentIfRequiredAsync(session, juries, current,
+            await CertificationActorAccess.EnsureJuryAssignmentIfRequiredAsync(session, juries, members, current,
                 new JuryAccessWindowPolicy(configuration), ct, requireJuryAuthorization: true);
         else
             await CertificationContextualAccess.EnsureSessionAsync(session, cohorts, offerings, current, manage: false, ct);
-        var q = repo.Query(false).Include(x => x.Assessments).Where(x => x.ExamSessionId == r.SessionId).AsQueryable();
+        var q = repo.Query(false).Include(x => x.Assessments).Where(x => x.ExamSessionId == session.Id && x.OrganizationId == session.OrganizationId).AsQueryable();
         var organizationId = TenantScope.Organization(current);
         if (organizationId.HasValue)
             q = q.Where(x => x.OrganizationId == organizationId.Value);
 
         var rows = await q.ToListAsync(ct);
 
-        if (CertificationActorAccess.IsStudent(current))
+        var isStudent = CertificationActorAccess.IsStudent(current);
+        if (isStudent)
         {
             var self = await LearnerSelfAccess.ResolveProfileAsync(learnerProfiles, people, current, ct)
                 ?? throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
             var selfEnrollmentIds = await enrollments.Query(false)
-                .Where(x => x.LearnerProfileId == self.Id)
+                .Where(x => x.LearnerProfileId == self.Id && x.OrganizationId == session.OrganizationId && x.CohortId == session.CohortId)
                 .Select(x => x.Id)
                 .ToArrayAsync(ct);
             rows = rows.Where(x => selfEnrollmentIds.Contains(x.EnrollmentId)).ToList();
@@ -177,7 +184,8 @@ public sealed class GetCertificationCandidatesQueryHandler(
         var identities = await (from enrollment in enrollments.Query(false)
                                 join profile in learnerProfiles.Query(false) on enrollment.LearnerProfileId equals profile.Id
                                 join person in people.Query(false) on profile.PersonId equals person.Id
-                                where enrollmentIds.Contains(enrollment.Id)
+                                where enrollmentIds.Contains(enrollment.Id) && enrollment.OrganizationId == session.OrganizationId
+                                    && enrollment.CohortId == session.CohortId
                                 select new
                                 {
                                     enrollment.Id,
@@ -186,15 +194,16 @@ public sealed class GetCertificationCandidatesQueryHandler(
                                 })
             .ToDictionaryAsync(x => x.Id, ct);
 
-        return rows.Select(candidate =>
+        return rows.Where(candidate => identities.ContainsKey(candidate.EnrollmentId)).Select(candidate =>
         {
-            identities.TryGetValue(candidate.EnrollmentId, out var identity);
-            return CertMap.Candidate(candidate) with
+            var identity = identities[candidate.EnrollmentId];
+            var dto = CertMap.Candidate(candidate) with
             {
-                FirstName = identity?.FirstName ?? string.Empty,
-                LastName = identity?.LastName ?? string.Empty,
+                FirstName = identity.FirstName,
+                LastName = identity.LastName,
                 CandidateNumber = string.Empty
             };
+            return isStudent ? CertificationActorAccess.ApplyStudentResultVisibility(dto, session.Status) : dto;
         }).ToArray();
     }
 }
@@ -233,7 +242,7 @@ public sealed class PlanCertificationExamSessionCommandHandler(ICertificationExa
 public sealed class StartCertificationExamSessionCommandHandler(
     ICertificationExamSessionRepository sessions, ICohortRepository cohorts,
     IProgramOfferingRepository offerings, IJuryAssignmentRepository juries,
-    ICertificationCandidateRepository candidates, ICurrentUser current)
+    ICertificationCandidateRepository candidates, IOrganizationMemberRepository members, IEnrollmentRepository enrollments, ICurrentUser current)
     : IRequestHandler<StartCertificationExamSessionCommand, CertificationExamSessionDto>
 {
     public async Task<CertificationExamSessionDto> Handle(StartCertificationExamSessionCommand r, CancellationToken ct)
@@ -246,17 +255,33 @@ public sealed class StartCertificationExamSessionCommandHandler(
         // before any mutation, using records scoped to this session and its organization.
         if (session.Status != CertificationExamSessionStatus.Planned)
             throw new ConflictApplicationException(ErrorKeys.CertificationSessionNotWritable);
-        var hasJury = await juries.Query(false).AnyAsync(x =>
-            x.OrganizationId == session.OrganizationId && x.ExamSessionId == session.Id, ct);
+        var assignedJuryIds = await juries.Query(false)
+            .Where(x => x.OrganizationId == session.OrganizationId && x.ExamSessionId == session.Id)
+            .Select(x => x.AuthGateUserId).Distinct().ToArrayAsync(ct);
+        var hasJury = false;
+        foreach (var juryId in assignedJuryIds)
+        {
+            if (await CertificationActorAccess.HasActiveJuryRoleAsync(members, session.OrganizationId, juryId, ct))
+            {
+                hasJury = true;
+                break;
+            }
+        }
         if (!hasJury)
             throw new ConflictApplicationException(ErrorKeys.CertificationJuryRequiredToStart);
         var candidateRows = await candidates.Query(false)
             .Where(x => x.OrganizationId == session.OrganizationId && x.ExamSessionId == session.Id)
-            .Select(x => new { x.Eligible, x.Status })
+            .Select(x => new { x.Eligible, x.Status, x.EnrollmentId })
             .ToArrayAsync(ct);
         if (candidateRows.Length == 0)
             throw new ConflictApplicationException(ErrorKeys.CertificationCandidatesRequiredToStart);
         if (candidateRows.Any(x => x.Eligible != true || x.Status != CertificationCandidateStatus.Eligible))
+            throw new ConflictApplicationException(ErrorKeys.CertificationCandidatesNotReadyToStart);
+        var enrollmentIds = candidateRows.Select(x => x.EnrollmentId).Distinct().ToArray();
+        var validEnrollmentCount = await enrollments.Query(false).CountAsync(x =>
+            enrollmentIds.Contains(x.Id) && x.OrganizationId == session.OrganizationId && x.CohortId == session.CohortId
+            && (x.Status == EnrollmentStatus.Active || x.Status == EnrollmentStatus.Completed), ct);
+        if (validEnrollmentCount != enrollmentIds.Length)
             throw new ConflictApplicationException(ErrorKeys.CertificationCandidatesNotReadyToStart);
         session.Start();
         return CertMap.Session(session);
@@ -291,34 +316,44 @@ public sealed class RegisterCohortCandidatesCommandHandler(ICertificationExamSes
     }
 }
 
-public sealed class EvaluateCertificationEligibilityCommandHandler(ICertificationCandidateRepository candidates, ICertificationExamSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, ICurrentUser current) : IRequestHandler<EvaluateCertificationEligibilityCommand, CertificationCandidateDto>
+public sealed class EvaluateCertificationEligibilityCommandHandler(ICertificationCandidateRepository candidates, ICertificationExamSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IEnrollmentRepository enrollments, ICurrentUser current) : IRequestHandler<EvaluateCertificationEligibilityCommand, CertificationCandidateDto>
 {
     public async Task<CertificationCandidateDto> Handle(EvaluateCertificationEligibilityCommand r, CancellationToken ct)
     {
         var x = await candidates.Query(true).Include(a => a.Assessments).SingleOrDefaultAsync(a => a.Id == r.CandidateId, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CertificationCandidateNotFound);
         TenantScope.Ensure(current, x.OrganizationId);
         var examSession = await sessions.GetByIdAsync(x.ExamSessionId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CertificationSessionNotFound);
+        if (examSession.OrganizationId != x.OrganizationId)
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         await CertificationContextualAccess.EnsureSessionAsync(examSession, cohorts, offerings, current, manage: true, ct);
-        if (examSession.Status is CertificationExamSessionStatus.Cancelled or CertificationExamSessionStatus.Completed or CertificationExamSessionStatus.Published)
+        if (examSession.Status is not (CertificationExamSessionStatus.Draft or CertificationExamSessionStatus.Planned))
             throw new ConflictApplicationException(ErrorKeys.CertificationSessionNotWritable);
-        x.SetEligibility(r.Eligible, JsonSerializer.Serialize(new { eligible = r.Eligible, blockers = r.Blockers ?? [] }));
+        var enrollmentValid = await enrollments.Query(false).AnyAsync(e =>
+            e.Id == x.EnrollmentId && e.OrganizationId == examSession.OrganizationId && e.CohortId == examSession.CohortId
+            && (e.Status == EnrollmentStatus.Active || e.Status == EnrollmentStatus.Completed), ct);
+        var blockers = (r.Blockers ?? []).Where(b => !string.IsNullOrWhiteSpace(b)).Select(b => b.Trim()).Distinct().ToArray();
+        if (r.Eligible && (!enrollmentValid || blockers.Length != 0))
+            throw new ConflictApplicationException(ErrorKeys.CertificationCandidateNotEligible);
+        x.SetEligibility(r.Eligible, JsonSerializer.Serialize(new { eligible = r.Eligible, enrollmentValid, blockers }));
         return CertMap.Candidate(x);
     }
 }
 
-public sealed class RecordCertificationAssessmentCommandHandler(ICertificationCandidateRepository candidates, ICertificationSchemeRepository schemes, ICertificationExamSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IJuryAssignmentRepository juries, ICurrentUser current, IConfiguration configuration) : IRequestHandler<RecordCertificationAssessmentCommand, CertificationCandidateDto>
+public sealed class RecordCertificationAssessmentCommandHandler(ICertificationCandidateRepository candidates, ICertificationSchemeRepository schemes, ICertificationExamSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IJuryAssignmentRepository juries, IOrganizationMemberRepository members, ICurrentUser current, IConfiguration configuration) : IRequestHandler<RecordCertificationAssessmentCommand, CertificationCandidateDto>
 {
     public async Task<CertificationCandidateDto> Handle(RecordCertificationAssessmentCommand r, CancellationToken ct)
     {
         var x = await candidates.Query(true).Include(a => a.Assessments).SingleOrDefaultAsync(a => a.Id == r.CandidateId, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CertificationCandidateNotFound);
         TenantScope.Ensure(current, x.OrganizationId);
         var session = await sessions.GetByIdAsync(x.ExamSessionId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CertificationSessionNotFound);
+        if (session.OrganizationId != x.OrganizationId)
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         // A jury can assess only during its persisted assignment window, independently
         // of the user's selected training cohort. Direction retains contextual checks.
         if (!CertificationActorAccess.HasJuryCapability(current)
             || current.HasPermission(PedagoraPilotPermissionCodes.Certification.Manage))
             await CertificationContextualAccess.EnsureSessionAsync(session, cohorts, offerings, current, manage: true, ct);
-        await CertificationActorAccess.EnsureJuryAssignmentIfRequiredAsync(session, juries, current,
+        await CertificationActorAccess.EnsureJuryAssignmentIfRequiredAsync(session, juries, members, current,
             new JuryAccessWindowPolicy(configuration), ct, requireJuryAuthorization: true);
         // Recording marks/assessments is only legitimate while the exam is running.
         if (session.Status != CertificationExamSessionStatus.InProgress)
@@ -328,7 +363,8 @@ public sealed class RecordCertificationAssessmentCommandHandler(ICertificationCa
             throw new ValidationApplicationException(ErrorKeys.CertificationStepNotFound);
         if (!Enum.TryParse<CertificationAssessmentOutcome>(r.Outcome, true, out var outcome) || !Enum.IsDefined(outcome))
             throw new ValidationApplicationException(ErrorKeys.CertificationAssessmentOutcomeInvalid);
-        x.RecordAssessment(r.StepDefinitionId, r.JuryDisplayName, outcome, r.Score, r.Comment);
+        var author = await CertificationActorAccess.ResolveAssessmentAuthorAsync(session, members, current, ct);
+        x.RecordAssessment(r.StepDefinitionId, author, outcome, r.Score, r.Comment);
         return CertMap.Candidate(x);
     }
 }
@@ -342,6 +378,7 @@ public sealed class RecordCertificationAssessmentBatchCommandHandler(
     ICohortRepository cohorts,
     IProgramOfferingRepository offerings,
     IJuryAssignmentRepository juries,
+    IOrganizationMemberRepository members,
     ICurrentUser current, IConfiguration configuration) : IRequestHandler<RecordCertificationAssessmentBatchCommand, CertificationCandidateDto>
 {
     public async Task<CertificationCandidateDto> Handle(RecordCertificationAssessmentBatchCommand r, CancellationToken ct)
@@ -352,12 +389,14 @@ public sealed class RecordCertificationAssessmentBatchCommandHandler(
         TenantScope.Ensure(current, candidate.OrganizationId);
         var session = await sessions.GetByIdAsync(candidate.ExamSessionId, false, ct)
             ?? throw new NotFoundApplicationException(ErrorKeys.CertificationSessionNotFound);
+        if (session.OrganizationId != candidate.OrganizationId)
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         // A jury can assess only during its persisted assignment window, independently
         // of the user's selected training cohort. Direction retains contextual checks.
         if (!CertificationActorAccess.HasJuryCapability(current)
             || current.HasPermission(PedagoraPilotPermissionCodes.Certification.Manage))
             await CertificationContextualAccess.EnsureSessionAsync(session, cohorts, offerings, current, manage: true, ct);
-        await CertificationActorAccess.EnsureJuryAssignmentIfRequiredAsync(session, juries, current,
+        await CertificationActorAccess.EnsureJuryAssignmentIfRequiredAsync(session, juries, members, current,
             new JuryAccessWindowPolicy(configuration), ct, requireJuryAuthorization: true);
         if (session.Status != CertificationExamSessionStatus.InProgress)
             throw new ConflictApplicationException(ErrorKeys.CertificationSessionNotWritable);
@@ -366,6 +405,7 @@ public sealed class RecordCertificationAssessmentBatchCommandHandler(
             ?? throw new NotFoundApplicationException(ErrorKeys.CertificationSchemeNotFound);
         if (r.Assessments is null || r.Assessments.Count == 0 || r.Assessments.Count > scheme.Steps.Count)
             throw new ValidationApplicationException(ErrorKeys.CertificationAssessmentsRequired);
+        var author = await CertificationActorAccess.ResolveAssessmentAuthorAsync(session, members, current, ct);
         var items = new List<CertificationAssessmentInput>(r.Assessments.Count);
         foreach (var assessment in r.Assessments)
         {
@@ -375,7 +415,7 @@ public sealed class RecordCertificationAssessmentBatchCommandHandler(
                 || !Enum.IsDefined(outcome))
                 throw new ValidationApplicationException(ErrorKeys.CertificationAssessmentOutcomeInvalid);
             items.Add(new CertificationAssessmentInput(new CertificationStepDefinitionId(assessment.StepDefinitionId),
-                assessment.JuryDisplayName, outcome, assessment.Score, assessment.Comment));
+                author, outcome, assessment.Score, assessment.Comment));
         }
         candidate.RecordAssessmentBatch(items, scheme.Steps.Select(step => step.Id).ToArray(), r.Finalize);
         // ITransactionalRequest -> UnitOfWorkBehavior commits the aggregate and its events atomically.
@@ -390,6 +430,8 @@ public sealed class RecordCertificationDecisionCommandHandler(ICertificationCand
         var x = await candidates.Query(true).Include(a => a.Assessments).SingleOrDefaultAsync(a => a.Id == r.CandidateId, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CertificationCandidateNotFound);
         TenantScope.Ensure(current, x.OrganizationId);
         var examSession = await sessions.GetByIdAsync(x.ExamSessionId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CertificationSessionNotFound);
+        if (examSession.OrganizationId != x.OrganizationId)
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         await CertificationContextualAccess.EnsureSessionAsync(examSession, cohorts, offerings, current, manage: true, ct);
         // A jury decision must not be recorded before the session has started.
         if (examSession.Status != CertificationExamSessionStatus.InProgress)
@@ -413,7 +455,9 @@ public sealed class PublishCertificationResultsCommandHandler(ICertificationExam
         var s = await sessions.GetByIdAsync(r.SessionId, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CertificationSessionNotFound);
         TenantScope.Ensure(current, s.OrganizationId);
         await CertificationContextualAccess.EnsureSessionAsync(s, cohorts, offerings, current, manage: true, ct);
-        var rows = await candidates.Query(true).Where(x => x.ExamSessionId == s.Id).ToListAsync(ct);
+        if (s.Status is not (CertificationExamSessionStatus.InProgress or CertificationExamSessionStatus.Completed))
+            throw new ConflictApplicationException(ErrorKeys.CertificationSessionNotWritable);
+        var rows = await candidates.Query(true).Where(x => x.ExamSessionId == s.Id && x.OrganizationId == s.OrganizationId).ToListAsync(ct);
         if (rows.Count == 0 || rows.Any(x => x.Status != CertificationCandidateStatus.Completed))
             throw new ConflictApplicationException(ErrorKeys.CertificationCandidatesNotCompleted);
         foreach (var c in rows)
@@ -449,6 +493,16 @@ public sealed class AssignJuryCommandHandler(ICertificationExamSessionRepository
             && x.AuthGateUserId == member.AuthGateUserId, ct);
         if (alreadyAssigned)
             throw new ConflictApplicationException("CERTIFICATION_JURY_ALREADY_ASSIGNED");
+
+        // Half-open intervals: adjacent missions are permitted. Scope the lookup to the tenant.
+        var otherSessionIds = juries.Query(false)
+            .Where(x => x.OrganizationId == s.OrganizationId && x.AuthGateUserId == member.AuthGateUserId && x.ExamSessionId != s.Id)
+            .Select(x => x.ExamSessionId);
+        if (await sessions.Query(false).AnyAsync(x => x.OrganizationId == s.OrganizationId
+            && otherSessionIds.Contains(x.Id)
+            && (x.Status == CertificationExamSessionStatus.Draft || x.Status == CertificationExamSessionStatus.Planned || x.Status == CertificationExamSessionStatus.InProgress)
+            && x.StartsAtUtc < s.EndsAtUtc && s.StartsAtUtc < x.EndsAtUtc, ct))
+            throw new ConflictApplicationException("CERTIFICATION_JURY_MISSION_CONFLICT");
 
         var displayName = member.DisplayName;
         if (string.IsNullOrWhiteSpace(displayName))

@@ -14,7 +14,7 @@ public static class QaInvitationRecoveryPolicy
 
     public static bool CanRecover(AccessInvitation invitation, bool enabled,
         IEnumerable<string?> allowedEmails, DateTime utcNow) =>
-        enabled && invitation.IsUsable(utcNow) &&
+        enabled && !invitation.ReinvitedAuthGateUserId.HasValue && invitation.IsUsable(utcNow) &&
         string.Equals(invitation.RequestedRole, PedagoraPilotRoleCodes.Student, StringComparison.OrdinalIgnoreCase) &&
         invitation.CohortId.HasValue && invitation.CohortId.Value != Guid.Empty &&
         allowedEmails.Any(email => !string.IsNullOrWhiteSpace(email) &&

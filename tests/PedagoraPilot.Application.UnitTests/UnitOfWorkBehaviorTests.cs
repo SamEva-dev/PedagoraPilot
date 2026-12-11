@@ -19,6 +19,8 @@ public sealed class UnitOfWorkBehaviorTests
 
         result.Should().Be(42);
         unitOfWork.SaveChangesCalls.Should().Be(1);
+        unitOfWork.DefaultCalls.Should().Be(1);
+        unitOfWork.SerializableCalls.Should().Be(0);
     }
 
     [Fact]
@@ -65,15 +67,42 @@ public sealed class UnitOfWorkBehaviorTests
         compensated.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task Serializable_command_uses_serializable_transaction_and_saves_inside_it()
+    {
+        var unitOfWork = new FakeUnitOfWork();
+        var behavior = new UnitOfWorkBehavior<SerializableCommand, int>(unitOfWork, new TransactionCompensation());
+        var result = await behavior.Handle(new SerializableCommand(), () =>
+        {
+            unitOfWork.SerializableCalls.Should().Be(1);
+            return Task.FromResult(42);
+        }, CancellationToken.None);
+        result.Should().Be(42);
+        unitOfWork.SaveChangesCalls.Should().Be(1);
+        unitOfWork.DefaultCalls.Should().Be(0);
+    }
+
+    private sealed record SerializableCommand : ICommand<int>, ISerializableTransactionalRequest;
     private sealed record TestCommand : ICommand<int>;
 
     private sealed class FakeUnitOfWork : IUnitOfWork
     {
         public int SaveChangesCalls { get; private set; }
+        public int SerializableCalls { get; private set; }
+        public int DefaultCalls { get; private set; }
         public Exception? SaveException { get; init; }
 
-        public Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken = default) =>
-            operation(cancellationToken);
+        public Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken = default)
+        {
+            DefaultCalls++;
+            return operation(cancellationToken);
+        }
+
+        public Task<T> ExecuteInSerializableTransactionAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken = default)
+        {
+            SerializableCalls++;
+            return operation(cancellationToken);
+        }
 
         public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
         {

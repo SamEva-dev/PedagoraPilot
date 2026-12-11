@@ -14,7 +14,7 @@ public sealed class BusinessCohortScopeResolver(BusinessCohortScopeReader reader
     public static bool Applies(IReadOnlyCollection<string> roles)
     {
         var set = roles.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return (set.Count == 1 && set.Contains(PedagoraPilotRoleCodes.Student)) ||
+        return (set.Count == 1 && (set.Contains(PedagoraPilotRoleCodes.Student) || set.Contains(PedagoraPilotRoleCodes.ReadOnly))) ||
             (set.Count > 0 && set.All(r =>
                 string.Equals(r, PedagoraPilotRoleCodes.Trainer, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(r, PedagoraPilotRoleCodes.PedagogicalManager, StringComparison.OrdinalIgnoreCase)));
@@ -30,7 +30,8 @@ public sealed class BusinessCohortScopeResolver(BusinessCohortScopeReader reader
         if (!hasEffectiveActionGrant || organizationId == Guid.Empty || subject == Guid.Empty) return [];
 
         var local = await reader.ReadAsync(organizationId, subject,
-            verifiedRoles.Contains(PedagoraPilotRoleCodes.Student, StringComparer.OrdinalIgnoreCase), ct);
+            verifiedRoles.Contains(PedagoraPilotRoleCodes.Student, StringComparer.OrdinalIgnoreCase), ct,
+            isViewer: EffectiveProductGrantPolicy.IsReadOnlyOnly(verifiedRoles));
         return Project(local, authorityScopes);
     }
 

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using PedagoraPilot.Api.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Security.Contracts;
@@ -125,9 +126,7 @@ public sealed class OidcWorkspaceBootstrapController(
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { code = "PERMISSION_AUTHORITY_UNAVAILABLE" });
         // Product-role ceilings + explicitly configured AuthGate user grants.
         // A revocation in AuthGate cannot be bypassed by Itech.Common defaults.
-        var authorized = resolved.Permissions
-            .Intersect(defaults.Concat(resolved.ExplicitAllowOverrides), StringComparer.OrdinalIgnoreCase)
-            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        var authorized = EffectiveProductGrantPolicy.Resolve(roles, resolved.Permissions, resolved.ExplicitAllowOverrides);
 
         Response.Headers.CacheControl = "no-store";
         return Ok(new

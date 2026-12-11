@@ -41,6 +41,7 @@ public sealed class PedagoraPilotDbContext : DbContext
     public DbSet<ReferentialVersionCapabilityRow> ReferentialVersionCapabilities => Set<ReferentialVersionCapabilityRow>();
     public DbSet<Cohort> Cohorts => Set<Cohort>();
     public DbSet<CohortTrainerAssignment> CohortTrainerAssignments => Set<CohortTrainerAssignment>();
+    public DbSet<CohortViewerAssignment> CohortViewerAssignments => Set<CohortViewerAssignment>();
     public DbSet<Person> People => Set<Person>();
     public DbSet<LearnerProfile> LearnerProfiles => Set<LearnerProfile>();
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
@@ -113,6 +114,7 @@ public sealed class PedagoraPilotDbContext : DbContext
         Touch<ReferentialVersion>(now);
         Touch<Cohort>(now);
         Touch<CohortTrainerAssignment>(now);
+        Touch<CohortViewerAssignment>(now);
         Touch<Person>(now);
         Touch<LearnerProfile>(now);
         Touch<Enrollment>(now);

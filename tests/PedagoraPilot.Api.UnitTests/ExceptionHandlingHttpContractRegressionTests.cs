@@ -77,6 +77,28 @@ public sealed class ExceptionHandlingHttpContractRegressionTests
         Assert.Equal(status, json.RootElement.GetProperty("status").GetInt32());
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Serialization_failure_returns_conflict(bool wrapped, bool duringSave)
+    {
+        Exception error = new Npgsql.PostgresException("private SQL detail", "ERROR", "ERROR", Npgsql.PostgresErrorCodes.SerializationFailure);
+        if (duringSave) error = new Microsoft.EntityFrameworkCore.DbUpdateException("save failed", error);
+        if (wrapped) error = new DomainRelayException("Mediator failed", error);
+        using var body = new MemoryStream();
+        var context = new DefaultHttpContext();
+        context.Response.Body = body;
+        var middleware = new ExceptionHandlingMiddleware(_ => Task.FromException(error), NullLogger<ExceptionHandlingMiddleware>.Instance);
+        await middleware.InvokeAsync(context);
+        Assert.Equal(409, context.Response.StatusCode);
+        body.Position = 0;
+        using var json = await JsonDocument.ParseAsync(body);
+        Assert.Equal(ErrorKeys.ConcurrencyConflict, json.RootElement.GetProperty("code").GetString());
+        Assert.DoesNotContain("private SQL detail", json.RootElement.ToString());
+    }
+
     [Fact]
     public async Task DomainRelay_wrapped_unknown_error_is_not_exposed()
     {

@@ -40,18 +40,22 @@ internal static class WorkplaceTutorAuthorization
     {
         var (organizationId, userId) = Require(current, evaluate);
         var member = await members.GetByAuthGateUserAsync(organizationId, userId, false, ct);
-        if (member is null || !member.IsActive || member.OrganizationId != organizationId)
+        if (member is null || !member.IsActive || member.OrganizationId != organizationId
+            || member.AccessLifecycleState is not (null or "Active")
+            || member.PendingRoleChangeFrom is not null || member.PendingRoleChangeTo is not null)
             throw new ForbiddenApplicationException(ErrorKeys.WorkplaceForbidden);
-        // AuthGate tokens may outlive revocation of a staff role. Verify that
-        // a staff-tutor still holds an eligible role in the local organization.
-        if (!current.Roles.Contains(PedagoraPilotRoleCodes.InternshipTutor))
-        {
-            var roleCodes = await members.GetRoleCodesAsync(organizationId, userId, ct);
-            if (!roleCodes.Any(r => r is PedagoraPilotRoleCodes.Trainer or
-                PedagoraPilotRoleCodes.PedagogicalManager or PedagoraPilotRoleCodes.OrganizationAdministrator or
-                PedagoraPilotRoleCodes.OrganizationDirection or PedagoraPilotRoleCodes.SiteDirection))
-                throw new ForbiddenApplicationException(ErrorKeys.WorkplaceForbidden);
-        }
+        var roleCodes = await members.GetRoleCodesAsync(organizationId, userId, ct);
+        var permission = evaluate ? PedagoraPilotPermissionCodes.Internships.TutorEvaluateAssigned : PedagoraPilotPermissionCodes.Internships.TutorViewAssigned;
+        var dedicated = current.Roles.Contains(PedagoraPilotRoleCodes.InternshipTutor)
+            && current.HasPermission(permission) && roleCodes.Count == 0;
+        // Dedicated external tutors have no local role profile. If a local role now
+        // exists, an old tutor token must not override that role's restrictions.
+        var staff = roleCodes.Any(r => current.Roles.Contains(r) && r is
+            (PedagoraPilotRoleCodes.Trainer or PedagoraPilotRoleCodes.PedagogicalManager or
+            PedagoraPilotRoleCodes.OrganizationAdministrator or PedagoraPilotRoleCodes.OrganizationDirection or
+            PedagoraPilotRoleCodes.SiteDirection));
+        if (!dedicated && !staff)
+            throw new ForbiddenApplicationException(ErrorKeys.WorkplaceForbidden);
         return (organizationId, userId);
     }
     // External tutors must not receive internal notes, external student keys or document references.

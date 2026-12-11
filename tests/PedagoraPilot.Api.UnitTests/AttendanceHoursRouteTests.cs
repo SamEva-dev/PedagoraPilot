@@ -27,6 +27,8 @@ public sealed class AttendanceHoursRouteTests
         Assert.True(cache.NoStore);
         Assert.Equal(ResponseCacheLocation.None, cache.Location);
         Assert.All(method.GetParameters(), p => Assert.True(p.ParameterType == typeof(CancellationToken) ||
-            (p.Name == "sessionId" && p.ParameterType == typeof(Guid))));
+            (p.Name == "sessionId" && p.ParameterType == typeof(Guid)) ||
+            (action == nameof(SignaturesController.MyLearnerHours) && p.Name == "cohortId" &&
+                p.ParameterType == typeof(Guid?) && p.GetCustomAttribute<FromQueryAttribute>() is not null)));
     }
 }

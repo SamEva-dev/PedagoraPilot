@@ -20,21 +20,25 @@ public sealed class UnitOfWorkBehavior<TRequest, TResponse> : IPipelineBehavior<
         if (request is not ITransactionalRequest)
             return next();
 
-        return ExecuteTransactionalAsync(next, cancellationToken);
+        return ExecuteTransactionalAsync(next, request is ISerializableTransactionalRequest, cancellationToken);
     }
 
-    private async Task<TResponse> ExecuteTransactionalAsync(HandlerDelegate<TResponse> next, CancellationToken cancellationToken)
+    private async Task<TResponse> ExecuteTransactionalAsync(HandlerDelegate<TResponse> next, bool serializable, CancellationToken cancellationToken)
     {
         _compensation.Clear();
 
         try
         {
-            var response = await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            async Task<TResponse> ExecuteAndSave(CancellationToken ct)
             {
                 var result = await next().ConfigureAwait(false);
                 await _unitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
                 return result;
-            }, cancellationToken).ConfigureAwait(false);
+            }
+
+            var response = await (serializable
+                ? _unitOfWork.ExecuteInSerializableTransactionAsync(ExecuteAndSave, cancellationToken)
+                : _unitOfWork.ExecuteInTransactionAsync(ExecuteAndSave, cancellationToken)).ConfigureAwait(false);
 
             _compensation.Clear();
             return response;

@@ -169,7 +169,9 @@ public sealed class AccessController(
                 status = blocked ? "Suspended" : row.Status, primaryRole = role ?? string.Empty,
                 roles = productRoles.Count != 0 ? productRoles.ToArray() : role is null ? Array.Empty<string>() : new[] { role },
                 pendingRoleChange = local?.PendingRoleChangeTo, accessLifecycleState = lifecycle,
-                permissions = OidcAccessDirectory.GroupPermissions(blocked ? Array.Empty<string>() : row.Permissions),
+                permissions = OidcAccessDirectory.GroupPermissions(blocked ? Array.Empty<string>() :
+                    EffectiveProductGrantPolicy.IsReadOnlyOnly(productRoles)
+                        ? EffectiveProductGrantPolicy.Resolve(productRoles, row.Permissions, Array.Empty<string>()) : row.Permissions),
                 assignments = localAssignments.TryGetValue(row.UserId, out var assignments)
                     ? assignments : Array.Empty<UserBusinessAssignmentDto>(),
                 isInvitation = false, isOrganizationOwner = ownerId == row.UserId
@@ -217,7 +219,9 @@ public sealed class AccessController(
         // Requested cohort is NOT a persisted enrollment or business assignment.
         invitationCohortId = invitation.CohortId,
         invitationExpiresAtUtc = invitation.ExpiresAtUtc,
-        invitationNeedsReview = !string.IsNullOrWhiteSpace(invitation.FailureReason),
+        invitationNeedsReview = !string.IsNullOrWhiteSpace(invitation.FailureReason) ||
+            (invitation.ReinvitedAuthGateUserId.HasValue && invitation.LastAttemptAtUtc.HasValue &&
+             invitation.Status != AccessInvitationStatus.Accepted),
         qaRecoveryAvailable = CanManageQaRecovery(ownerId) && invitationProcessor.CanRecoverQaInvitation(invitation)
     };
 
@@ -271,7 +275,11 @@ public sealed class AccessController(
         if (preparation.ExistingActiveIdentity &&
             !string.Equals(authenticatedEmail?.Trim(), preparation.Email, StringComparison.OrdinalIgnoreCase))
             return Unauthorized(new { code = "ACCESS_INVITATION_AUTHENTICATION_REQUIRED" });
-        var result = await processor.AcceptAsync(body.Token, body.Password, authenticatedEmail, ct);
+        var authenticatedSubject = User.Identity?.IsAuthenticated == true && preparation.ExistingActiveIdentity
+            ? current.UserId : null;
+        if (preparation.ExistingActiveIdentity && (!authenticatedSubject.HasValue || authenticatedSubject.Value == Guid.Empty))
+            return Unauthorized(new { code = "ACCESS_INVITATION_AUTHENTICATION_REQUIRED" });
+        var result = await processor.AcceptAsync(body.Token, body.Password, authenticatedEmail, ct, authenticatedSubject);
         return Ok(new { userId = result.UserId, email = result.Email, status = "Accepted" });
     }
 
@@ -621,6 +629,13 @@ public sealed class AccessController(
             if (!resuming)
             {
                 member.BeginAccessLifecycle(desired, target.PrimaryRole, roles);
+                if (desired == "Revoked")
+                {
+                    var viewerLinks = await HttpContext.RequestServices.GetRequiredService<ICohortViewerAssignmentRepository>()
+                        .Query(true).Where(x => x.OrganizationId == org && x.MemberId == member.Id &&
+                            x.AuthGateUserId == userId && x.IsActive).ToListAsync(txCt);
+                    foreach (var link in viewerLinks) link.Deactivate();
+                }
                 await members.SyncRoleProfilesAsync(member, Array.Empty<string>(), false, txCt);
                 await unitOfWork.SaveChangesAsync(txCt);
             }
@@ -679,6 +694,12 @@ public sealed class AccessController(
             await services.GetRequiredService<ITrainingSiteRepository>().QueryByOrganization(org, false).CountAsync(x => x.ManagerAuthGateUserId == userId && x.Status != PedagoraPilot.Domain.Organizations.TrainingSiteStatus.Archived, ct));
     }
 
+    private Task<bool> HasUnresolvedReinvitationAsync(Guid organizationId, Guid userId, CancellationToken ct) =>
+        invitations.Query(false).AnyAsync(x => x.OrganizationId == organizationId && x.ReinvitedAuthGateUserId == userId &&
+            (x.Status == AccessInvitationStatus.Processing ||
+             (x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
+             (x.LastAttemptAtUtc != null && x.Status != AccessInvitationStatus.Accepted)), ct);
+
     public sealed record SetStatusRequest(bool Active);
 
     [HttpPut("{userId:guid}/status"), HasPermission(PedagoraPilotPermissionCodes.Access.Manage)]
@@ -697,6 +718,8 @@ public sealed class AccessController(
 
         var member = await members.GetByAuthGateUserAsync(current.OrganizationId.Value, userId, true, ct);
         if (member is null) return NotFound(new { error = "member_not_found" });
+        if (await HasUnresolvedReinvitationAsync(member.OrganizationId, userId, ct))
+            return Conflict(new { code = "ACCESS_REINVITATION_REVIEW" });
 
         if (member.PendingRoleChangeTo is not null) return Conflict(new { code = "ACCESS_ROLE_TRANSITION_PENDING" });
         if (member.AccessLifecycleState is not null) return Conflict(new { code = "ACCESS_LIFECYCLE_REVIEW" });
@@ -752,6 +775,8 @@ public sealed class AccessController(
 
         var member = await members.GetByAuthGateUserAsync(current.OrganizationId.Value, userId, true, ct);
         if (member is null) return NotFound(new { error = "member_not_found" });
+        if (await HasUnresolvedReinvitationAsync(member.OrganizationId, userId, ct))
+            return Conflict(new { code = "ACCESS_REINVITATION_REVIEW" });
 
         if (member.PendingRoleChangeTo is not null) return Conflict(new { code = "ACCESS_ROLE_TRANSITION_PENDING" });
         if (member.AccessLifecycleState is not null) return Conflict(new { code = "ACCESS_LIFECYCLE_REVIEW" });
@@ -763,6 +788,10 @@ public sealed class AccessController(
         // Close the local authorization boundary first: AuthGate is a separate database.
         // If external revocation fails, the account remains blocked locally until retry.
         foreach (var link in tutorLinks) link.Revoke();
+        var viewerLinks = await HttpContext.RequestServices.GetRequiredService<ICohortViewerAssignmentRepository>()
+            .Query(true).Where(x => x.OrganizationId == member.OrganizationId && x.MemberId == member.Id &&
+                x.AuthGateUserId == userId && x.IsActive).ToListAsync(ct);
+        foreach (var link in viewerLinks) link.Deactivate();
         member.SynchronizeIdentity(member.Email, member.FirstName, member.LastName, false);
         await members.SyncRoleProfilesAsync(member, Array.Empty<string>(), false, ct);
         member.RegisterRevoked();
@@ -788,6 +817,8 @@ public sealed class AccessController(
         var member = await members.GetByAuthGateUserAsync(org, userId, false, ct);
         if (member?.PendingRoleChangeTo is not null) return Conflict(new { code = "ACCESS_ROLE_TRANSITION_PENDING" });
         if (member?.AccessLifecycleState is not (null or "Active")) return Conflict(new { code = "ACCESS_LIFECYCLE_REVIEW" });
+        if (EffectiveProductGrantPolicy.IsReadOnlyOnly(await members.GetRoleCodesAsync(org, userId, ct)))
+            return Conflict(new { code = "ACCESS_PERMISSION_REVIEW" });
         return await ForwardAsync(HttpMethod.Put, $"/api/pedagora/access/{userId:D}/permissions/{Uri.EscapeDataString(key)}", body, ct);
     }
 
@@ -813,6 +844,9 @@ public sealed class AccessController(
         if (member is not { IsActive: true, PendingRoleChangeTo: null } || member.AccessLifecycleState is not (null or "Active"))
             return Conflict(new { code = "ACCESS_PERMISSION_REVIEW" });
         var localRoles = await members.GetRoleCodesAsync(org, userId, ct);
+        // The current group writer mixes read and write codes. Viewer customization needs
+        // a dedicated read-only grant editor, not the existing broad group switch.
+        if (EffectiveProductGrantPolicy.IsReadOnlyOnly(localRoles)) return Conflict(new { code = "ACCESS_PERMISSION_REVIEW" });
         var directory = await OidcAccessDirectory.ReadAsync(httpClientFactory, configuration, sharedClient, org, actor, 1, 100, userId.ToString("D"), ct);
         if (directory is null) return StatusCode(503, new { code = "AUTHGATE_UPSTREAM_UNAVAILABLE" });
         if (!GuardedAccessPermissionWriter.CanWrite(directory, org, actor, userId) || localRoles.Count != 1 ||

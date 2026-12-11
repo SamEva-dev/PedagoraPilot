@@ -71,10 +71,33 @@ public sealed class BusinessCohortScopeReaderTests(PostgresFixture fixture)
         Assert.Empty(await reader.ReadAsync(org, user, true, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task Viewer_requires_own_active_assignment_and_never_uses_trainer_assignment()
+    {
+        await using var db = fixture.CreateContext();
+        var org = Guid.NewGuid(); var foreignOrg = Guid.NewGuid(); var user = Guid.NewGuid();
+        var member = OrganizationMember.Create(org, user, Email(), "QA", "Viewer");
+        var a = AddCohort(db, org); var b = AddCohort(db, org); var foreign = AddCohort(db, foreignOrg);
+        db.OrganizationMembers.Add(member);
+        db.ReadOnlyProfiles.Add(new ReadOnlyProfile(Guid.NewGuid(), member.Id, org));
+        db.CohortTrainerAssignments.Add(CohortTrainerAssignment.Create(org, b.Cohort.Id, member.Id, user));
+        await db.SaveChangesAsync();
+        var reader = Reader(db);
+        Assert.Empty(await reader.ReadAsync(org, user, false, CancellationToken.None, isViewer: true));
+        var assignment = CohortViewerAssignment.Create(org, a.Cohort.Id, member.Id, user);
+        db.CohortViewerAssignments.AddRange(assignment, CohortViewerAssignment.Create(org, foreign.Cohort.Id, member.Id, user));
+        await db.SaveChangesAsync();
+        var scope = Assert.Single(await reader.ReadAsync(org, user, false, CancellationToken.None, isViewer: true));
+        Assert.Equal<Guid?>(a.Cohort.Id.Value, scope.CohortId);
+        assignment.Deactivate();
+        await db.SaveChangesAsync();
+        Assert.Empty(await reader.ReadAsync(org, user, false, CancellationToken.None, isViewer: true));
+    }
+
     private static BusinessCohortScopeReader Reader(PedagoraPilotDbContext db) => new(
         new OrganizationMemberRepository(db), new LearnerProfileRepository(db), new EnrollmentRepository(db),
         new CohortTrainerAssignmentRepository(db), new CohortRepository(db), new ProgramOfferingRepository(db),
-        new TrainingSiteRepository(db), new TrainingProgramRepository(db));
+        new TrainingSiteRepository(db), new TrainingProgramRepository(db), new CohortViewerAssignmentRepository(db));
 
     private static (TrainingSite Site, TrainingProgram Program, ProgramOffering Offering, Cohort Cohort) AddCohort(PedagoraPilotDbContext db, Guid org)
     {

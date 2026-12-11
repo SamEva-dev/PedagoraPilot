@@ -80,6 +80,7 @@ public static class DependencyInjection
                 registry.Register<CohortUpdatedDomainEvent>("pedagora.training.cohort.updated.v1");
                 registry.Register<CohortDeletedDomainEvent>("pedagora.training.cohort.deleted.v1");
                 registry.Register<CohortTrainerAssignmentChangedDomainEvent>("pedagora.training.cohort-trainer-assignment.changed.v1");
+                registry.Register<CohortViewerAssignmentChangedDomainEvent>("pedagora.training.cohort-viewer-assignment.changed.v1");
                 registry.Register<PersonCreatedDomainEvent>("pedagora.learning.person.created.v1");
                 registry.Register<LearnerContactUpdatedDomainEvent>("pedagora.learning.person.contact-updated.v1");
                 registry.Register<LearnerProfileCreatedDomainEvent>("pedagora.learning.learner-profile.created.v1");
@@ -161,6 +162,7 @@ public static class DependencyInjection
         services.AddHostedService<StudentMemberProjectionBackfillService>();
         services.AddHostedService<CohortTrainerAssignmentBackfillService>();
         services.AddScoped<IAccessInvitationProcessor, AccessInvitationProcessor>();
+        services.AddScoped<IReinvitationBusinessGuard, ReinvitationBusinessGuard>();
         services.AddScoped<ITrainingSiteRepository, TrainingSiteRepository>();
         services.AddScoped<IProgramFamilyRepository, ProgramFamilyRepository>();
         services.AddScoped<ITrainingProgramRepository, TrainingProgramRepository>();
@@ -170,6 +172,7 @@ public static class DependencyInjection
         services.AddScoped<IDeaReferentialStructureRepository, DeaReferentialStructureRepository>();
         services.AddScoped<ICohortRepository, CohortRepository>();
         services.AddScoped<ICohortTrainerAssignmentRepository, CohortTrainerAssignmentRepository>();
+        services.AddScoped<ICohortViewerAssignmentRepository, CohortViewerAssignmentRepository>();
         services.AddScoped<IUserBusinessAssignmentService, UserBusinessAssignmentService>();
         services.AddScoped<IPersonRepository, PersonRepository>();
         services.AddScoped<ILearnerProfileRepository, LearnerProfileRepository>();

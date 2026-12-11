@@ -120,8 +120,8 @@ public sealed class SignaturesController(IMediator mediator, IObjectStorage stor
     // Private read models: the personal routes never accept a learner or tenant identifier.
     [HttpGet("attendance/my-hours"), HasPermission(PedagoraPilotPermissionCodes.Signatures.View)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public Task<LearnerAttendanceHoursDto> MyLearnerHours(CancellationToken ct)
-        => mediator.Send(new GetMyLearnerAttendanceHoursQuery(), ct);
+    public Task<LearnerAttendanceHoursDto> MyLearnerHours(CancellationToken ct, [FromQuery] Guid? cohortId = null)
+        => mediator.Send(new GetMyLearnerAttendanceHoursQuery(cohortId), ct);
 
     [HttpGet("attendance/session/{sessionId:guid}/my-hours"), HasPermission(PedagoraPilotPermissionCodes.Signatures.View)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]

@@ -17,7 +17,7 @@ public sealed record RecordCertificationAssessmentCommand(CertificationCandidate
 public sealed record RecordCertificationAssessmentBatchCommand(CertificationCandidateId CandidateId, IReadOnlyCollection<RecordCertificationAssessmentRequest>? Assessments, bool Finalize) : ICommand<CertificationCandidateDto>;
 public sealed record RecordCertificationDecisionCommand(CertificationCandidateId CandidateId, string Decision, string? Comment) : ICommand<CertificationCandidateDto>;
 public sealed record PublishCertificationResultsCommand(CertificationExamSessionId SessionId) : ICommand<CertificationExamSessionDto>;
-public sealed record AssignJuryCommand(CertificationExamSessionId SessionId, Guid AuthGateUserId, string DisplayName, string Role) : ICommand<JuryAssignmentDto>;
+public sealed record AssignJuryCommand(CertificationExamSessionId SessionId, Guid AuthGateUserId, string DisplayName, string Role) : ICommand<JuryAssignmentDto>, ISerializableTransactionalRequest;
 
 public sealed record CreateCertificationSchemeCommand(Guid ReferentialVersionId, string Code, string Name) : ICommand<CertificationSchemeDto>;
 public sealed record AddCertificationUnitCommand(CertificationSchemeId SchemeId, string Code, string Title, int SortOrder) : ICommand<CertificationSchemeDto>;

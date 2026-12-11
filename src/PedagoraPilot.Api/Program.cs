@@ -72,6 +72,7 @@ try
     builder.Services.AddHostedService<OwnershipTransferRecoveryWorker>();
     builder.Services.AddScoped<IAuditWriter, HttpAuditWriter>();
     builder.Services.Configure<IdempotencyOptions>(builder.Configuration.GetSection(IdempotencyOptions.SectionName));
+    builder.Services.AddSingleton<WorkspaceRealtimeConnections>();
     builder.Services.AddSingleton<WorkspaceRealtimeHubFilter>();
     builder.Services.AddSignalR(options =>
     {

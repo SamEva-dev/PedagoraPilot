@@ -1,3 +1,4 @@
+using PedagoraPilot.Security.Contracts;
 using Microsoft.EntityFrameworkCore;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Access.Members;
@@ -5,6 +6,7 @@ using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Application.Abstractions.Security;
 using PedagoraPilot.Domain.Identifiers;
 using PedagoraPilot.Domain.Training;
+using PedagoraPilot.Domain.Organizations;
 
 namespace PedagoraPilot.Application.Access.Assignments;
 
@@ -36,6 +38,9 @@ public sealed class UserBusinessAssignmentService(
     ICohortRepository cohorts,
     IProgramOfferingRepository offerings,
     ICohortTrainerAssignmentRepository trainerAssignments,
+    ICohortViewerAssignmentRepository viewerAssignments,
+    ITrainingSiteRepository sites,
+    ITrainingProgramRepository programs,
     IUnitOfWork unitOfWork,
     ICurrentUser current) : IUserBusinessAssignmentService
 {
@@ -118,6 +123,26 @@ public sealed class UserBusinessAssignmentService(
                 isManager));
         }
 
+        var viewerRows = await viewerAssignments.Query(false)
+            .Where(x => x.OrganizationId == organizationId && x.IsActive && cohortIds.Contains(x.CohortId))
+            .ToListAsync(ct);
+        foreach (var group in viewerRows.GroupBy(x => x.AuthGateUserId))
+        {
+            var viewer = await members.GetByAuthGateUserAsync(organizationId, group.Key, false, ct);
+            if (viewer is null || !viewer.IsActive || viewer.PendingRoleChangeTo is not null ||
+                viewer.AccessLifecycleState is not (null or "Active")) continue;
+            var roles = await members.GetRoleCodesAsync(organizationId, group.Key, ct);
+            if (roles.Count != 1 || !roles.Contains(PedagoraPilotRoleCodes.ReadOnly, StringComparer.OrdinalIgnoreCase)) continue;
+            foreach (var row in group)
+            {
+                if (row.MemberId != viewer.Id || !cohortById.TryGetValue(row.CohortId, out var cohort) ||
+                    !offeringRows.TryGetValue(cohort.ProgramOfferingId, out var offering) ||
+                    !current.CanViewCohort(cohort.SiteId, offering.ProgramId, cohort.Id.Value)) continue;
+                Add(result, group.Key, new UserBusinessAssignmentDto(row.Id.Value, group.Key, "read_only", "cohort",
+                    organizationId, cohort.SiteId, offering.ProgramId, cohort.Id.Value, true, false));
+            }
+        }
+
         return result.ToDictionary(x => x.Key, x => (IReadOnlyCollection<UserBusinessAssignmentDto>)x.Value.OrderBy(y => y.CohortId).ToArray());
     }
 
@@ -165,6 +190,52 @@ public sealed class UserBusinessAssignmentService(
             }, ct);
         }
 
+        if (normalizedRole == "read_only")
+        {
+            if (makePedagogicalManager || actualRoles.Count != 1 || !actualRoles.Contains(PedagoraPilotRoleCodes.ReadOnly, StringComparer.OrdinalIgnoreCase))
+                throw new ConflictApplicationException("ASSIGNMENT_ROLE_MISMATCH");
+            return await unitOfWork.ExecuteInTransactionAsync(async txCt =>
+            {
+                // Serialize duplicate additions using the existing cohort lock; the unique index is a second guard.
+                await cohorts.LockForEnrollmentCapacityAsync(cohort.Id, txCt);
+                var liveCohort = await cohorts.GetByIdAsync(cohort.Id, false, txCt)
+                    ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
+                if (liveCohort.OrganizationId != organizationId) throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
+                if (liveCohort.Status is CohortStatus.Completed or CohortStatus.Cancelled)
+                    throw new ConflictApplicationException(ErrorKeys.CohortClosed);
+                var liveOffering = await offerings.GetByIdAsync(liveCohort.ProgramOfferingId, false, txCt)
+                    ?? throw new NotFoundApplicationException(ErrorKeys.ProgramOfferingNotFound);
+                var liveSite = await sites.GetByIdAsync(liveCohort.SiteId, false, txCt);
+                var liveProgram = await programs.GetByIdAsync(liveOffering.ProgramId, false, txCt);
+                if (!liveOffering.IsActive || liveOffering.SiteId != liveCohort.SiteId ||
+                    liveSite is null || liveSite.OrganizationId != organizationId ||
+                    liveSite.Status is not (TrainingSiteStatus.Active or TrainingSiteStatus.Attention) ||
+                    liveProgram is null || (liveProgram.OrganizationId.HasValue && liveProgram.OrganizationId.Value != organizationId))
+                    throw new ConflictApplicationException("ACCESS_INVITATION_SCOPE_INVALID");
+                ContextualScope.EnsureCanManageCohort(current, liveCohort.SiteId, liveOffering.ProgramId, liveCohort.Id.Value);
+                var liveMember = await members.GetByAuthGateUserAsync(organizationId, authGateUserId, false, txCt);
+                var liveRoles = await members.GetRoleCodesAsync(organizationId, authGateUserId, txCt);
+                if (liveMember is null || liveMember.Id != member.Id || !liveMember.IsActive ||
+                    liveMember.PendingRoleChangeTo is not null || liveMember.AccessLifecycleState is not (null or "Active") ||
+                    liveRoles.Count != 1 || !liveRoles.Contains(PedagoraPilotRoleCodes.ReadOnly, StringComparer.OrdinalIgnoreCase))
+                    throw new ConflictApplicationException("ASSIGNMENT_ROLE_MISMATCH");
+                var viewerAssignment = await viewerAssignments.GetByUserAndCohortAsync(organizationId, authGateUserId, cohort.Id, true, txCt);
+                if (viewerAssignment is null)
+                {
+                    viewerAssignment = CohortViewerAssignment.Create(organizationId, cohort.Id, member.Id, authGateUserId);
+                    await viewerAssignments.AddAsync(viewerAssignment, txCt);
+                }
+                else
+                {
+                    if (viewerAssignment.MemberId != member.Id) throw new ConflictApplicationException("ASSIGNMENT_ROLE_MISMATCH");
+                    viewerAssignment.Activate();
+                }
+                await unitOfWork.SaveChangesAsync(txCt);
+                return new UserBusinessAssignmentDto(viewerAssignment.Id.Value, authGateUserId, "read_only", "cohort",
+                    organizationId, liveCohort.SiteId, liveOffering.ProgramId, liveCohort.Id.Value, true, false);
+            }, ct);
+        }
+
         if (normalizedRole != "trainer" && normalizedRole != "pedagogical_manager")
             throw new ConflictApplicationException("ASSIGNMENT_ROLE_NOT_SUPPORTED");
         if (!actualRoles.Any(x => x.EndsWith(".Trainer", StringComparison.OrdinalIgnoreCase) || x.EndsWith(".PedagogicalManager", StringComparison.OrdinalIgnoreCase)))
@@ -206,6 +277,19 @@ public sealed class UserBusinessAssignmentService(
             ?? throw new NotFoundApplicationException("MEMBER_NOT_FOUND");
         if (member.PendingRoleChangeTo is not null || member.AccessLifecycleState is not (null or "Active" or "Suspended"))
             throw new ConflictApplicationException("ACCESS_LIFECYCLE_PENDING");
+        var viewerAssignment = await viewerAssignments.GetByIdAsync(new CohortViewerAssignmentId(assignmentId), true, ct);
+        if (viewerAssignment is not null)
+        {
+            if (viewerAssignment.OrganizationId != organizationId || viewerAssignment.AuthGateUserId != authGateUserId ||
+                viewerAssignment.MemberId != member.Id) throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
+            var viewerCohort = await cohorts.GetByIdAsync(viewerAssignment.CohortId, false, ct)
+                ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
+            if (viewerCohort.OrganizationId != organizationId) throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
+            await ContextualScope.EnsureCanManageCohortAsync(current, viewerCohort, offerings, ct);
+            viewerAssignment.Deactivate();
+            await unitOfWork.SaveChangesAsync(ct);
+            return;
+        }
         var trainerAssignment = await trainerAssignments.GetByIdAsync(new CohortTrainerAssignmentId(assignmentId), true, ct);
         if (trainerAssignment is not null)
         {
@@ -261,6 +345,7 @@ public sealed class UserBusinessAssignmentService(
         return normalized switch
         {
             "stagiaire" => "student",
+            "viewer" or "readonly" or "pedagorapilot.readonly" => "read_only",
             "formateur" => "trainer",
             "pedagorapilot.student" => "student",
             "pedagorapilot.trainer" => "trainer",

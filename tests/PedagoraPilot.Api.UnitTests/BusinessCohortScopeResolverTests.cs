@@ -18,7 +18,7 @@ public sealed class BusinessCohortScopeResolverTests
     [InlineData(PedagoraPilotRoleCodes.OrganizationDirection, false)]
     [InlineData(PedagoraPilotRoleCodes.SiteDirection, false)]
     [InlineData(PedagoraPilotRoleCodes.Jury, false)]
-    [InlineData(PedagoraPilotRoleCodes.ReadOnly, false)]
+    [InlineData(PedagoraPilotRoleCodes.ReadOnly, true)]
     public void Only_migrated_roles_use_local_cohort_assignments(string role, bool expected)
         => Assert.Equal(expected, BusinessCohortScopeResolver.Applies([role]));
 
@@ -54,6 +54,26 @@ public sealed class BusinessCohortScopeResolverTests
         Assert.False(current.CanManageProgram(site, program));
         Assert.False(current.HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage));
         Assert.False(current.IsPlatformAdministrator);
+    }
+
+    [Theory]
+    [InlineData("AuthGateLegacyBusiness")]
+    [InlineData("AuthGateOidcBusiness")]
+    public void Viewer_has_no_cohort_without_assignment_and_cannot_gain_session_write(string scheme)
+    {
+        var site = Guid.NewGuid(); var program = Guid.NewGuid(); var cohort = Guid.NewGuid();
+        var claims = new List<Claim> { new("roles", PedagoraPilotRoleCodes.ReadOnly),
+            new("permissions", PedagoraPilotPermissionCodes.Sessions.Manage) };
+        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, scheme)) };
+        var current = new HttpCurrentUser(new HttpContextAccessor { HttpContext = context });
+        Assert.False(current.CanViewCohort(site, program, cohort));
+        Assert.False(current.HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage));
+        claims.AddRange(BusinessCohortScopeResolver.Project([new(ContextualScopeLevel.Cohort, site, program, cohort)], [])
+            .Select(x => new Claim("permissions", x)));
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, scheme));
+        Assert.True(current.CanViewCohort(site, program, cohort));
+        Assert.False(current.CanViewCohort(site, program, Guid.NewGuid()));
+        Assert.False(current.HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage));
     }
 
     [Fact]

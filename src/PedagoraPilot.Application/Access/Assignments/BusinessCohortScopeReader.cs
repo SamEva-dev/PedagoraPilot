@@ -1,3 +1,4 @@
+using PedagoraPilot.Security.Contracts;
 using Microsoft.EntityFrameworkCore;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Abstractions.Security;
@@ -17,10 +18,11 @@ public sealed class BusinessCohortScopeReader(
     ICohortRepository cohorts,
     IProgramOfferingRepository offerings,
     ITrainingSiteRepository sites,
-    ITrainingProgramRepository programs)
+    ITrainingProgramRepository programs,
+    ICohortViewerAssignmentRepository viewerAssignments)
 {
     public async Task<ContextualScopeAssignment[]> ReadAsync(Guid organizationId, Guid subject,
-        bool isStudent, CancellationToken ct)
+        bool isStudent, CancellationToken ct, bool isViewer = false)
     {
         if (organizationId == Guid.Empty || subject == Guid.Empty) return [];
         var member = await members.GetByAuthGateUserAsync(organizationId, subject, false, ct);
@@ -28,7 +30,17 @@ public sealed class BusinessCohortScopeReader(
             member.AuthGateUserId != subject) return [];
 
         IQueryable<CohortId> assignedCohorts;
-        if (isStudent)
+        if (isViewer)
+        {
+            var roles = await members.GetRoleCodesAsync(organizationId, subject, ct);
+            if (member.PendingRoleChangeTo is not null || member.AccessLifecycleState is not (null or "Active") ||
+                (roles.Count != 1 || !roles.Contains(PedagoraPilotRoleCodes.ReadOnly, StringComparer.OrdinalIgnoreCase))) return [];
+            assignedCohorts = viewerAssignments.Query(false)
+                .Where(x => x.OrganizationId == organizationId && x.AuthGateUserId == subject &&
+                    x.MemberId == member.Id && x.IsActive)
+                .Select(x => x.CohortId);
+        }
+        else if (isStudent)
         {
             // No email fallback for authorization. Ambiguous profile links fail closed.
             var linked = await profiles.Query(false)

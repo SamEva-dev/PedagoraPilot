@@ -1,7 +1,9 @@
 using DomainRelay.Abstractions;
 using PedagoraPilot.Application.Abstractions.Messaging;
 using FluentValidation;
+using Microsoft.EntityFrameworkCore;
 using PedagoraPilot.Application.Abstractions.Persistence;
+using PedagoraPilot.Application.Abstractions.Identity;
 using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Domain.Identifiers;
 using PedagoraPilot.Domain.Training;
@@ -39,7 +41,9 @@ public sealed class CreateAccessInvitationCommandHandler(
     IProgramOfferingRepository offerings,
     IPersonRepository persons,
     ILearnerProfileRepository learnerProfiles,
-    IEnrollmentRepository enrollments)
+    IEnrollmentRepository enrollments,
+    IApplicationIdentityAccess identity,
+    IReinvitationBusinessGuard reinvitationGuard)
     : IRequestHandler<CreateAccessInvitationCommand, CreateAccessInvitationResult>
 {
     public async Task<CreateAccessInvitationResult> Handle(CreateAccessInvitationCommand request, CancellationToken ct)
@@ -60,9 +64,33 @@ public sealed class CreateAccessInvitationCommandHandler(
         // Serialize invitation creation per (organization, email) across all API instances.
         // UnitOfWorkBehavior holds the transaction through SaveChanges and commit.
         await invitations.AcquireCreationLockAsync(organizationId, email, ct);
-        if (await members.HasMemberEmailAsync(organizationId, email, ct))
+        var matchingMembers = await members.Query(false)
+            .Where(x => x.OrganizationId == organizationId && x.Email.ToLower() == email)
+            .Take(2).ToListAsync(ct);
+        if (matchingMembers.Count > 1)
+            throw new ConflictApplicationException("ACCESS_REINVITATION_REVIEW");
+        if (await invitations.HasPendingAsync(organizationId, email, ct))
+            throw new ConflictApplicationException("ACCESS_INVITATION_ALREADY_EXISTS");
+        var previousMember = matchingMembers.SingleOrDefault();
+        if (previousMember is { IsActive: true })
             throw new ConflictApplicationException("ACCESS_MEMBER_ALREADY_EXISTS");
-        if (await invitations.HasPendingAsync(organizationId, email, ct)) throw new ConflictApplicationException("ACCESS_INVITATION_ALREADY_EXISTS");
+        if (previousMember is not null)
+        {
+            if (!previousMember.CanBeReinvited)
+                throw new ConflictApplicationException("ACCESS_REINVITATION_REVIEW");
+            // Reinstatement is an explicit privileged operation, not a way to bypass
+            // lifecycle controls or grant a protected administrator role.
+            if (!current.HasPermission(PedagoraPilotPermissionCodes.Access.PrivilegedManage) ||
+                current.HasContextualScopeRestrictions)
+                throw new ForbiddenApplicationException("AUTH_FORBIDDEN");
+            if (!ReinvitationRoles.IsOrdinary(role))
+                throw new ConflictApplicationException("ACCESS_REINVITATION_REVIEW");
+            await reinvitationGuard.ValidateAsync(previousMember, ct);
+            // Legacy inactive rows may represent suspension. Confirm Revoked and the
+            // unchanged role with IAM before an invitation is issued.
+            await identity.ValidateReinvitationAsync(organizationId, current.UserId.Value,
+                previousMember.AuthGateUserId, email, role, ct);
+        }
 
         // Cohort drives the tenant/site/program relationship. Never trust a client-supplied
         // assignment scope, and never persist an invitation pointing to another organization.
@@ -104,6 +132,7 @@ public sealed class CreateAccessInvitationCommandHandler(
         var (invitation, token) = AccessInvitation.Create(organizationId, email, request.FirstName, request.LastName, role,
             current.UserId.Value, 7, siteId, programId, request.CohortId, request.ExamSessionId,
             request.Phone, request.BirthDate, request.EnrolledOn);
+        if (previousMember is not null) invitation.BindReinvitation(previousMember);
         await invitations.AddAsync(invitation, ct);
         return new CreateAccessInvitationResult(invitation.Id.Value, invitation.Email, invitation.FirstName, invitation.LastName,
             invitation.RequestedRole, "Invited", token);
@@ -146,8 +175,12 @@ public sealed class CancelAccessInvitationCommandHandler(ICurrentUser current, I
         if (invitation.OrganizationId != organizationId) throw new ForbiddenApplicationException("AUTH_FORBIDDEN");
         // Only an unaccepted invitation may be deleted. Accepted invitations carry
         // membership history and must be revoked through the membership workflow.
-        if (invitation.Status != AccessInvitationStatus.Pending)
+        await invitations.AcquireCreationLockAsync(organizationId, invitation.Email, ct);
+        var persisted = await invitations.GetByIdAsync(invitation.Id, false, ct);
+        if (persisted is null || persisted.Version != invitation.Version || persisted.Status != AccessInvitationStatus.Pending)
             throw new ConflictApplicationException("ACCESS_INVITATION_NOT_PENDING");
+        if (persisted.ReinvitedAuthGateUserId.HasValue && persisted.LastAttemptAtUtc.HasValue)
+            throw new ConflictApplicationException("ACCESS_REINVITATION_REVIEW");
         var assignments = await tutorAssignments.GetByInvitationAsync(organizationId, invitation.Id.Value, ct);
         foreach (var assignment in assignments) assignment.Revoke();
         invitations.Remove(invitation);

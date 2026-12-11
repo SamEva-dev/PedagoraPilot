@@ -28,6 +28,14 @@ public sealed class OrganizationMemberRepository(PedagoraPilotDbContext db) : IO
     {
         if (active && member.AccessLifecycleState is not (null or "Active")) throw new ConflictApplicationException("ACCESS_LIFECYCLE_REVIEW");
         var normalized = roles.Select(NormalizeRole).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Suspension keeps the explicit scopes dormant; permanent revocation or a completed
+        // change to another role must not revive obsolete Viewer scopes on a later invitation.
+        if ((member.AccessLifecycleState is "Revoking" or "Revoked") || (active && !normalized.Contains("read_only")))
+        {
+            var viewerLinks = await db.CohortViewerAssignments.Where(x => x.OrganizationId == member.OrganizationId &&
+                x.MemberId == member.Id && x.AuthGateUserId == member.AuthGateUserId && x.IsActive).ToListAsync(cancellationToken);
+            foreach (var link in viewerLinks) link.Deactivate();
+        }
         // Application-level feedback across every path using profile synchronization.
         // PostgreSQL filtered unique indexes remain the concurrency-safe final authority.
         if (active && normalized.Contains("organization_direction")
@@ -164,8 +172,16 @@ public sealed class AccessInvitationRepository(PedagoraPilotDbContext db) : IAcc
             "SELECT pg_advisory_xact_lock(hashtext({0}), hashtext({1}))",
             new object[] { organizationId.ToString("D"), normalizedEmail }, cancellationToken);
     }
-    public Task<bool> HasPendingAsync(Guid organizationId, string email, CancellationToken cancellationToken = default) => Query().AnyAsync(x => x.OrganizationId == organizationId && x.Email == email && x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow, cancellationToken);
-    public async Task<IReadOnlyCollection<AccessInvitation>> ListForOrganizationAsync(Guid organizationId, bool isTracking = false, CancellationToken cancellationToken = default) => await Query(isTracking).Where(x => x.OrganizationId == organizationId && x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow).OrderBy(x => x.CreatedAtUtc).ToListAsync(cancellationToken);
+    public Task<bool> HasPendingAsync(Guid organizationId, string email, CancellationToken cancellationToken = default) =>
+        Query().AnyAsync(x => x.OrganizationId == organizationId && x.Email == email &&
+            ((x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
+             x.Status == AccessInvitationStatus.Processing ||
+             (x.ReinvitedAuthGateUserId != null && x.LastAttemptAtUtc != null && x.Status != AccessInvitationStatus.Accepted)), cancellationToken);
+    public async Task<IReadOnlyCollection<AccessInvitation>> ListForOrganizationAsync(Guid organizationId, bool isTracking = false, CancellationToken cancellationToken = default) =>
+        await Query(isTracking).Where(x => x.OrganizationId == organizationId &&
+            ((x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
+             (x.ReinvitedAuthGateUserId != null && x.LastAttemptAtUtc != null && x.Status != AccessInvitationStatus.Accepted)))
+            .OrderBy(x => x.CreatedAtUtc).ToListAsync(cancellationToken);
     public async Task AddAsync(AccessInvitation entity, CancellationToken cancellationToken = default) => await db.AccessInvitations.AddAsync(entity, cancellationToken);
     public void Update(AccessInvitation entity) => db.AccessInvitations.Update(entity);
     public void Remove(AccessInvitation entity) => db.AccessInvitations.Remove(entity);

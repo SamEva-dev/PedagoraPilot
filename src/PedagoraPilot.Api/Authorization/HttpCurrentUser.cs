@@ -39,12 +39,16 @@ public sealed class HttpCurrentUser : ICurrentUser
 
     public bool HasContextualScopeRestrictions =>
         !IsPlatformAdministrator
-        && ((User.Identity?.AuthenticationType is ("AuthGateOidcBusiness" or "AuthGateLegacyBusiness")
+        && ((EffectiveProductGrantPolicy.IsReadOnlyOnly(Roles)
+                && ContextualScopes.All(scope => scope.Level != ContextualScopeLevel.Organization))
+            || (User.Identity?.AuthenticationType is ("AuthGateOidcBusiness" or "AuthGateLegacyBusiness")
                 && ContextualScopes.All(scope => scope.Level != ContextualScopeLevel.Organization))
             || (Permissions.Any(p => p.StartsWith(ScopePrefix, StringComparison.OrdinalIgnoreCase))
                 && ContextualScopes.All(scope => scope.Level != ContextualScopeLevel.Organization)));
 
-    public bool HasPermission(string permission) => IsAuthenticated && (Permissions.Contains(permission) || IsPlatformAdministrator);
+    public bool HasPermission(string permission) => IsAuthenticated && (IsPlatformAdministrator ||
+        (Permissions.Contains(permission) && (!EffectiveProductGrantPolicy.IsReadOnlyOnly(Roles) ||
+            EffectiveProductGrantPolicy.Resolve(Roles, [permission], []).Length != 0)));
 
     public bool IsPlatformAdministrator
     {

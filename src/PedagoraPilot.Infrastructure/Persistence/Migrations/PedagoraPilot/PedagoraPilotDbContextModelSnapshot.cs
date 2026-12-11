@@ -165,6 +165,12 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                     b.Property<Guid?>("ProgramId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ReinvitedAuthGateUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long?>("ReinvitedMemberVersion")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("RequestedRole")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -196,6 +202,8 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                         .IsUnique();
 
                     b.HasIndex("OrganizationId", "Email", "Status");
+
+                    b.HasIndex("OrganizationId", "ReinvitedAuthGateUserId", "Status");
 
                     b.HasIndex("OrganizationId", "Status", "ExpiresAtUtc");
 
@@ -2736,6 +2744,48 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                     b.HasIndex("OrganizationId", "CohortId", "IsActive");
 
                     b.ToTable("cohort_trainer_assignments", "training");
+                });
+
+            modelBuilder.Entity("PedagoraPilot.Domain.Training.CohortViewerAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AuthGateUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CohortId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("MemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "AuthGateUserId", "IsActive");
+
+                    b.HasIndex("OrganizationId", "CohortId", "AuthGateUserId")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "CohortId", "IsActive");
+
+                    b.ToTable("cohort_viewer_assignments", "training");
                 });
 
             modelBuilder.Entity("PedagoraPilot.Domain.Training.Delivery.AttendanceEntry", b =>

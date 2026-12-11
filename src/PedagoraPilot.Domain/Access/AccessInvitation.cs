@@ -49,6 +49,8 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
     public AccessInvitationStatus Status { get; private set; }
     public Guid InvitedByUserId { get; private set; }
     public Guid? AcceptedAuthGateUserId { get; private set; }
+    public Guid? ReinvitedAuthGateUserId { get; private set; }
+    public long? ReinvitedMemberVersion { get; private set; }
     public Guid? SiteId { get; private set; }
     public Guid? ProgramId { get; private set; }
     public Guid? CohortId { get; private set; }
@@ -91,6 +93,25 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
         return (entity, token);
     }
 
+    // A new invitation is bound to the exact inactive membership generation.
+    // Legacy inactive rows still require a positively confirmed revoked IAM row.
+    public void BindReinvitation(OrganizationMember member)
+    {
+        if (Status != AccessInvitationStatus.Pending || ReinvitedAuthGateUserId.HasValue ||
+            !member.CanBeReinvited || member.OrganizationId != OrganizationId ||
+            !string.Equals(member.Email, Email, StringComparison.OrdinalIgnoreCase))
+            throw new DomainException("ACCESS_REINVITATION_REVIEW");
+        ReinvitedAuthGateUserId = member.AuthGateUserId;
+        ReinvitedMemberVersion = member.Version;
+    }
+
+    public bool MatchesReinvitation(OrganizationMember member) =>
+        ReinvitedAuthGateUserId.HasValue && ReinvitedMemberVersion.HasValue &&
+        member.CanBeReinvited && member.OrganizationId == OrganizationId &&
+        member.AuthGateUserId == ReinvitedAuthGateUserId.Value &&
+        member.Version == ReinvitedMemberVersion.Value &&
+        string.Equals(member.Email, Email, StringComparison.OrdinalIgnoreCase);
+
     public bool MatchesToken(string token) => FixedEquals(TokenHash, ComputeTokenHash(token));
     public bool IsUsable(DateTime utcNow) => Status == AccessInvitationStatus.Pending && ExpiresAtUtc > utcNow;
 
@@ -98,6 +119,7 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
     {
         if (Status != AccessInvitationStatus.Pending) return;
         Status = AccessInvitationStatus.Processing;
+        Version++;
         LastAttemptAtUtc = UpdatedAtUtc = DateTime.UtcNow;
         FailureReason = null;
     }
@@ -106,6 +128,7 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
     {
         if (Status != AccessInvitationStatus.Processing) return;
         Status = AccessInvitationStatus.Pending;
+        Version++;
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
@@ -114,6 +137,7 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
         if (authGateUserId == Guid.Empty) throw new DomainException("ACCESS_INVITATION_AUTH_USER_REQUIRED");
         AcceptedAuthGateUserId = authGateUserId;
         Status = AccessInvitationStatus.Accepted;
+        Version++;
         AcceptedAtUtc = UpdatedAtUtc = DateTime.UtcNow;
         FailureReason = null;
         RaiseDomainEvent(new AccessInvitationAcceptedDomainEvent(Id, OrganizationId, authGateUserId));
@@ -122,6 +146,7 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
     public void Fail(string reason)
     {
         Status = AccessInvitationStatus.Failed;
+        Version++;
         FailureReason = Normalize(reason, 2000);
         LastAttemptAtUtc = UpdatedAtUtc = DateTime.UtcNow;
     }
@@ -129,6 +154,7 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
     public void RecordRetryableFailure(string reason)
     {
         Status = AccessInvitationStatus.Pending;
+        Version++;
         FailureReason = Normalize(reason, 2000);
         LastAttemptAtUtc = UpdatedAtUtc = DateTime.UtcNow;
     }
@@ -137,6 +163,7 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
     {
         if (Status is AccessInvitationStatus.Accepted or AccessInvitationStatus.Cancelled) return;
         Status = AccessInvitationStatus.Cancelled;
+        Version++;
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
@@ -145,6 +172,7 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
         if (Status == AccessInvitationStatus.Pending && ExpiresAtUtc <= utcNow)
         {
             Status = AccessInvitationStatus.Expired;
+            Version++;
             UpdatedAtUtc = utcNow;
         }
     }

@@ -1,4 +1,6 @@
 using DomainRelay.Abstractions;
+using Microsoft.EntityFrameworkCore;
+using PedagoraPilot.Domain.Access;
 using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Application.Abstractions.Messaging;
 using PedagoraPilot.Contracts.Provisioning;
@@ -17,7 +19,8 @@ public sealed record SyncOrganizationMemberCommand(
 
 public sealed class SyncOrganizationMemberCommandHandler(
     PedagoraPilot.Application.Abstractions.Persistence.IOrganizationRepository organizations,
-    PedagoraPilot.Application.Abstractions.Persistence.IOrganizationMemberRepository members)
+    PedagoraPilot.Application.Abstractions.Persistence.IOrganizationMemberRepository members,
+    PedagoraPilot.Application.Abstractions.Persistence.IAccessInvitationRepository invitations)
     : IRequestHandler<SyncOrganizationMemberCommand, ProvisionOrganizationMemberResponse>
 {
     public async Task<ProvisionOrganizationMemberResponse> Handle(SyncOrganizationMemberCommand request, CancellationToken ct)
@@ -48,6 +51,12 @@ public sealed class SyncOrganizationMemberCommandHandler(
         // after reactivation. Acknowledge the persisted product state, not the stale payload.
         if (member is { AccessLifecycleState: not null })
             return new ProvisionOrganizationMemberResponse(member.Id.Value, member.AuthGateUserId, member.IsActive ? "Active" : "Inactive");
+        if (member is { IsActive: false } && await invitations.Query(false).AnyAsync(x =>
+            x.OrganizationId == request.OrganizationId && x.ReinvitedAuthGateUserId == request.AuthGateUserId &&
+            (x.Status == AccessInvitationStatus.Processing ||
+             (x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
+             (x.LastAttemptAtUtc != null && x.Status != AccessInvitationStatus.Accepted)), ct))
+            return new ProvisionOrganizationMemberResponse(member.Id.Value, member.AuthGateUserId, "Inactive");
         if (member is null)
         {
             member = PedagoraPilot.Domain.Access.OrganizationMember.Create(

@@ -56,6 +56,14 @@ public sealed class ExceptionHandlingMiddleware
                     _logger.LogWarning("Concurrent DEA structure initialization. TraceId={TraceId}", context.TraceIdentifier);
                     await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.DeaStructureChanged);
                     break;
+                case DbUpdateException database when TryResolveEnrollmentJuryConflict(database, out var uniqueError):
+                    _logger.LogWarning("Concurrent jury assignment or enrollment rejected. TraceId={TraceId}", context.TraceIdentifier);
+                    await WriteAsync(context, StatusCodes.Status409Conflict, uniqueError);
+                    break;
+                case Exception database when IsSerializableConflict(database):
+                    _logger.LogWarning("Concurrent transaction rejected. TraceId={TraceId}", context.TraceIdentifier);
+                    await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.ConcurrencyConflict);
+                    break;
                 case DbUpdateConcurrencyException:
                     _logger.LogWarning(exception, "Wrapped optimistic concurrency conflict.");
                     await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.ConcurrencyConflict);
@@ -70,6 +78,20 @@ public sealed class ExceptionHandlingMiddleware
         {
             _logger.LogDebug("Client disconnected; canceled request. TraceId={TraceId}", context.TraceIdentifier);
         }
+        // Kestrel can reject an incomplete or oversized request while the
+        // idempotency middleware is still reading the body. This is a client
+        // request error, not an unexpected application failure.
+        catch (Microsoft.AspNetCore.Http.BadHttpRequestException exception)
+            when (exception.StatusCode is StatusCodes.Status400BadRequest or StatusCodes.Status413PayloadTooLarge)
+        {
+            _logger.LogDebug("Invalid HTTP request body. Status={StatusCode}. TraceId={TraceId}",
+                exception.StatusCode, context.TraceIdentifier);
+            if (context.RequestAborted.IsCancellationRequested)
+                return;
+            if (context.Response.HasStarted)
+                throw;
+            await WriteAsync(context, exception.StatusCode, ErrorKeys.ValidationFailed);
+        }
         catch (ValidationException exception)
         {
             var errors = exception.Errors.GroupBy(failure => failure.PropertyName).ToDictionary(group => group.Key, group => group.Select(failure => string.IsNullOrWhiteSpace(failure.ErrorCode) ? ErrorKeys.ValidationFailed : failure.ErrorCode).Distinct(StringComparer.Ordinal).ToArray());
@@ -82,6 +104,11 @@ public sealed class ExceptionHandlingMiddleware
         catch (DomainException exception)
         {
             await WriteAsync(context, StatusCodes.Status400BadRequest, exception.ErrorKey);
+        }
+        catch (Exception exception) when (IsSerializableConflict(exception))
+        {
+            _logger.LogWarning("Concurrent transaction rejected. TraceId={TraceId}", context.TraceIdentifier);
+            await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.ConcurrencyConflict);
         }
         catch (DbUpdateConcurrencyException exception)
         {
@@ -155,6 +182,21 @@ public sealed class ExceptionHandlingMiddleware
             _logger.LogError(exception, "Unhandled request exception. TraceId={TraceId}", context.TraceIdentifier);
             await WriteAsync(context, StatusCodes.Status500InternalServerError, ErrorKeys.Unexpected);
         }
+    }
+
+    private static bool TryResolveEnrollmentJuryConflict(DbUpdateException exception, out string errorKey)
+    {
+        errorKey = string.Empty;
+        return exception.InnerException is Npgsql.PostgresException pg
+            && pg.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation
+            && EnrollmentJuryUniqueConflict.TryResolve(pg.ConstraintName, out errorKey);
+    }
+
+    private static bool IsSerializableConflict(Exception exception)
+    {
+        var pg = exception as Npgsql.PostgresException
+            ?? (exception as DbUpdateException)?.InnerException as Npgsql.PostgresException;
+        return pg?.SqlState == Npgsql.PostgresErrorCodes.SerializationFailure;
     }
 
     private static bool IsDeaStructureUniqueConflict(DbUpdateException exception)

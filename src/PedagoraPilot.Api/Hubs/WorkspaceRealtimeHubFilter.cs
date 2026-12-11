@@ -12,7 +12,7 @@ namespace PedagoraPilot.Api.Hubs;
 /// <summary>Product-side lease for both Legacy and OIDC. The shared OIDC session filter remains
 /// enabled independently; a successful handshake alone does not grant an indefinite workspace lease.</summary>
 public sealed class WorkspaceRealtimeHubFilter(IServiceScopeFactory scopes, IConfiguration configuration,
-    ILogger<WorkspaceRealtimeHubFilter> logger) : IHubFilter
+    ILogger<WorkspaceRealtimeHubFilter> logger, WorkspaceRealtimeConnections connections) : IHubFilter
 {
     private static readonly object WatchKey = new();
     private sealed record Watch(WorkspaceLease Lease, CancellationTokenSource Stop, Task Task);
@@ -21,12 +21,27 @@ public sealed class WorkspaceRealtimeHubFilter(IServiceScopeFactory scopes, ICon
     {
         var caller = context.Context;
         var lease = await CaptureAsync(caller);
-        if (lease is null || !await lease.InitializeAsync(caller.ConnectionAborted))
+        if (lease is null || !WorkspaceRealtimePolicy.TryReadSubject(caller.User, out var subject) ||
+            !WorkspaceRealtimePolicy.TryReadOrganization(caller.User, out var organization))
         {
             caller.Abort();
             throw new HubException("realtime.workspace_invalid");
         }
 
+        // Register before reading the baseline: a committed access event during the
+        // handshake must also invalidate the connection, not just established hubs.
+        connections.Register(caller.ConnectionId, organization, subject, caller.Abort);
+        try
+        {
+            if (!await lease.InitializeAsync(caller.ConnectionAborted) || caller.ConnectionAborted.IsCancellationRequested)
+                throw new HubException("realtime.workspace_invalid");
+        }
+        catch
+        {
+            connections.Remove(caller.ConnectionId);
+            caller.Abort();
+            throw;
+        }
         var stop = CancellationTokenSource.CreateLinkedTokenSource(caller.ConnectionAborted);
         var lifetime = stop.Token;
         Task watch;
@@ -42,6 +57,7 @@ public sealed class WorkspaceRealtimeHubFilter(IServiceScopeFactory scopes, ICon
         catch
         {
             caller.Abort();
+            connections.Remove(caller.ConnectionId);
             await StopAsync(caller);
             throw;
         }
@@ -63,6 +79,7 @@ public sealed class WorkspaceRealtimeHubFilter(IServiceScopeFactory scopes, ICon
     public async Task OnDisconnectedAsync(HubLifetimeContext context, Exception? exception,
         Func<HubLifetimeContext, Exception?, Task> next)
     {
+        connections.Remove(context.Context.ConnectionId);
         try { await StopAsync(context.Context); }
         finally { await next(context, exception); }
     }
@@ -167,12 +184,7 @@ public sealed class WorkspaceRealtimeHubFilter(IServiceScopeFactory scopes, ICon
                 var effective = authority.Permissions;
                 if (hybrid)
                 {
-                    var defaults = roles.SelectMany(PedagoraPilotRolePermissionDefaults.GetPermissions)
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    var explicitAllows = authority.ExplicitAllowOverrides.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    var grants = authority.Permissions.Where(p => !p.StartsWith("pedagora.scope.", StringComparison.OrdinalIgnoreCase) &&
-                        (defaults.Contains(p) || explicitAllows.Contains(p)))
-                        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    var grants = EffectiveProductGrantPolicy.Resolve(roles, authority.Permissions, authority.ExplicitAllowOverrides);
                     var currentScopes = await services.GetRequiredService<BusinessCohortScopeResolver>()
                         .ResolveAsync(organization, subject, roles, authority.ContextualScopes, grants.Length > 0, token);
                     effective = grants.Concat(currentScopes).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

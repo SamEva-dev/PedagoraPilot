@@ -61,3 +61,9 @@ public sealed class CohortTrainerAssignmentRepository(PedagoraPilotDbContext db)
     public Task<CohortTrainerAssignment?> GetByUserAndCohortAsync(Guid organizationId, Guid authGateUserId, CohortId cohortId, bool isTracking = false, CancellationToken cancellationToken = default)
         => Query(isTracking).SingleOrDefaultAsync(x => x.OrganizationId == organizationId && x.AuthGateUserId == authGateUserId && x.CohortId == cohortId, cancellationToken);
 }
+
+public sealed class CohortViewerAssignmentRepository(PedagoraPilotDbContext db) : Repository<CohortViewerAssignment, CohortViewerAssignmentId>(db), ICohortViewerAssignmentRepository
+{
+    public Task<CohortViewerAssignment?> GetByUserAndCohortAsync(Guid organizationId, Guid authGateUserId, CohortId cohortId, bool isTracking = false, CancellationToken cancellationToken = default)
+        => Query(isTracking).SingleOrDefaultAsync(x => x.OrganizationId == organizationId && x.AuthGateUserId == authGateUserId && x.CohortId == cohortId, cancellationToken);
+}

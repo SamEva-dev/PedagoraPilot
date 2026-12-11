@@ -117,12 +117,7 @@ public sealed class ActiveWorkspaceAuthorizationMiddleware(RequestDelegate next)
                     authority.Denied ? "LEGACY_AUTHGATE_ACCESS_REVOKED" : "LEGACY_PERMISSION_AUTHORITY_UNAVAILABLE");
                 return;
             }
-            var defaults = roles.SelectMany(PedagoraPilotRolePermissionDefaults.GetPermissions)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var explicitAllows = authority.ExplicitAllowOverrides.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var grants = authority.Permissions.Where(p => !p.StartsWith("pedagora.scope.", StringComparison.OrdinalIgnoreCase) &&
-                (defaults.Contains(p) || explicitAllows.Contains(p)))
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var grants = EffectiveProductGrantPolicy.Resolve(roles, authority.Permissions, authority.ExplicitAllowOverrides);
             string[] scopes;
             try
             {

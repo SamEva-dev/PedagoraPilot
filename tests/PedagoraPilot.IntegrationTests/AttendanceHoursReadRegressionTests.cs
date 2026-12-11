@@ -110,6 +110,8 @@ public sealed class AttendanceHoursReadRegressionTests(PostgresFixture fixture)
         Assert.Equal(105, summaryA.RealizedMinutes);
         Assert.Equal(60, summaryA.ConfirmedMinutes);
         Assert.Equal(45, summaryA.AwaitingMinutes);
+        Assert.Equal(summaryA, await Total(readerA).Handle(new(cohort.Id.Value), ct));
+        await Assert.ThrowsAsync<ForbiddenApplicationException>(() => Total(readerA).Handle(new(Guid.NewGuid()), ct));
         var summaryB = await Total(readerB).Handle(new(), ct);
         Assert.Equal(60, summaryB.RealizedMinutes);
         Assert.Equal(0, summaryB.ConfirmedMinutes);

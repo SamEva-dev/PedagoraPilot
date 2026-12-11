@@ -19,6 +19,7 @@ public sealed class AccessInvitationProcessor(
     IApplicationIdentityAccess identity,
     IOrganizationMemberRepository members,
     IStudentMemberProvisioner studentMembers,
+    IReinvitationBusinessGuard reinvitationGuard,
     IWorkplaceTutorAssignmentRepository tutorAssignments,
     IUnitOfWork unitOfWork,
     PedagoraPilot.Infrastructure.Persistence.PedagoraPilotDbContext db,
@@ -45,7 +46,10 @@ public sealed class AccessInvitationProcessor(
                 throw new InvalidOperationException(stagingQa
                     ? "QA:InvitationInitialPassword must be configured with at least 8 characters in staging."
                     : "AccessInvitations:DevelopmentDefaultPassword is required when bypass is enabled.");
-            await AcceptCoreAsync(invitation, password, emailConfirmed: true, ct);
+            // The configured QA bypass may accept an explicitly authorized reinvitation;
+            // it must never supply a replacement password to an existing identity.
+            await AcceptCoreAsync(invitation, invitation.ReinvitedAuthGateUserId.HasValue ? null : password,
+                emailConfirmed: true, ct, invitation.ReinvitedAuthGateUserId);
             return;
         }
 
@@ -153,6 +157,9 @@ public sealed class AccessInvitationProcessor(
         if (existingActive) password = null;
         if (authenticatedSubject.HasValue && (!existingActive || authenticatedSubject.Value == Guid.Empty))
             throw new UnauthorizedAccessException("ACCESS_INVITATION_OIDC_SUBJECT_INVALID");
+        if (invitation.ReinvitedAuthGateUserId.HasValue &&
+            (!existingActive || authenticatedSubject != invitation.ReinvitedAuthGateUserId))
+            throw new UnauthorizedAccessException("ACCESS_INVITATION_AUTHENTICATION_REQUIRED");
         // Possession of the valid, single-use invitation token proves control of the invited address.
         // The identity must therefore be confirmed for this invitation even when bypass is disabled.
         var userId = await AcceptCoreAsync(invitation, password, emailConfirmed: true, ct, authenticatedSubject);
@@ -181,8 +188,20 @@ public sealed class AccessInvitationProcessor(
             var persisted = await invitations.GetByIdAsync(invitation.Id, false, txCt);
             if (persisted is null || !persisted.IsUsable(DateTime.UtcNow))
                 throw new ConflictApplicationException("ACCESS_INVITATION_INVALID_OR_EXPIRED");
-            if (await members.Query(false).AnyAsync(x => x.OrganizationId == invitation.OrganizationId && x.Email == invitation.Email &&
-                (x.AccessLifecycleState != null || x.PendingRoleChangeTo != null), txCt))
+            var matchingMembers = await members.Query(false).Where(x => x.OrganizationId == invitation.OrganizationId &&
+                x.Email.ToLower() == invitation.Email).Take(2).ToListAsync(txCt);
+            if (matchingMembers.Count > 1) throw new ConflictApplicationException("ACCESS_REINVITATION_REVIEW");
+            var previous = matchingMembers.SingleOrDefault();
+            if (invitation.ReinvitedAuthGateUserId.HasValue)
+            {
+                if (rejectExistingIdentity || previous is null || !invitation.MatchesReinvitation(previous) ||
+                    !ReinvitationRoles.IsOrdinary(invitation.RequestedRole) ||
+                    expectedOidcSubject != invitation.ReinvitedAuthGateUserId || !string.IsNullOrWhiteSpace(password))
+                    throw new ConflictApplicationException("ACCESS_REINVITATION_REVIEW");
+                await reinvitationGuard.ValidateAsync(previous, txCt);
+            }
+            else if (previous is not null && (!previous.IsActive || previous.AccessLifecycleState is not null ||
+                previous.PendingRoleChangeTo is not null))
                 throw new ConflictApplicationException("ACCESS_LIFECYCLE_REVIEW");
             invitation.MarkProcessing();
             await unitOfWork.SaveChangesAsync(txCt);
@@ -205,13 +224,18 @@ public sealed class AccessInvitationProcessor(
             var provisioned = await identity.EnsureAsync(new EnsureApplicationIdentityRequest(
                 invitation.OrganizationId, invitation.Email, invitation.FirstName, invitation.LastName,
                 invitation.RequestedRole, password, emailConfirmed, expectedOidcSubject,
-                ReactivateRevokedMembership: !rejectExistingIdentity, RejectExistingIdentity: rejectExistingIdentity), ct);
+                ReactivateRevokedMembership: invitation.ReinvitedAuthGateUserId.HasValue,
+                RejectExistingIdentity: rejectExistingIdentity,
+                ReactivationOperationId: invitation.ReinvitedAuthGateUserId.HasValue ? invitation.Id.Value : null), ct);
 
             // AuthGate is the authority for application access. A provisioning response
             // describing inactive application access must never authorize a local membership,
             // even if the identity itself is valid. Do not consume this invitation.
             if (provisioned.UserId == Guid.Empty || !provisioned.AccessActive)
                 throw new UnauthorizedAccessException("ACCESS_APPLICATION_MEMBERSHIP_INACTIVE");
+            if (invitation.ReinvitedAuthGateUserId.HasValue &&
+                (!provisioned.ExistingIdentity || provisioned.UserId != invitation.ReinvitedAuthGateUserId.Value))
+                throw new ConflictApplicationException("ACCESS_REINVITATION_REVIEW");
 
             // AuthGate has already persisted an external access grant. If the product
             // transaction fails later, retain a structured correlation trail for a
@@ -223,8 +247,18 @@ public sealed class AccessInvitationProcessor(
             // AuthGate is an external system and cannot participate in that transaction.
             return await unitOfWork.ExecuteInTransactionAsync(async txCt =>
             {
+                if (invitation.ReinvitedAuthGateUserId.HasValue)
+                    await invitations.AcquireCreationLockAsync(invitation.OrganizationId, invitation.Email, txCt);
                 var member = await members.GetByAuthGateUserAsync(invitation.OrganizationId, provisioned.UserId, true, txCt);
-                if (member is null)
+                if (invitation.ReinvitedAuthGateUserId.HasValue)
+                {
+                    if (member is null || !invitation.MatchesReinvitation(member))
+                        throw new ConflictApplicationException("ACCESS_REINVITATION_REVIEW");
+                    await reinvitationGuard.ValidateAsync(member, txCt);
+                    await reinvitationGuard.DeactivateOldCohortGrantsAsync(member, txCt);
+                    member.AcceptReinvitation(invitation, provisioned.UserId);
+                }
+                else if (member is null)
                 {
                     member = OrganizationMember.Create(invitation.OrganizationId, provisioned.UserId, invitation.Email, invitation.FirstName, invitation.LastName);
                     await members.AddAsync(member, txCt);
@@ -239,10 +273,12 @@ public sealed class AccessInvitationProcessor(
                 // SyncRoleProfilesAsync synchronizes *all* role profile tables and deactivates
                 // roles absent from its input. Preserve existing active roles when accepting
                 // an additional invitation in the same organization.
-                var roleCodes = (await members.GetRoleCodesAsync(invitation.OrganizationId, provisioned.UserId, txCt))
-                    .Append(invitation.RequestedRole)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
+                var roleCodes = invitation.ReinvitedAuthGateUserId.HasValue
+                    ? new[] { invitation.RequestedRole }
+                    : (await members.GetRoleCodesAsync(invitation.OrganizationId, provisioned.UserId, txCt))
+                        .Append(invitation.RequestedRole)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
                 if (!OrganizationRoleCompatibilityPolicy.IsAllowed(roleCodes))
                     throw new ConflictApplicationException(OrganizationRoleCompatibilityPolicy.ConflictKey);
                 await members.SyncRoleProfilesAsync(member, roleCodes, true, txCt);

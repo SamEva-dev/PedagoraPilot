@@ -13,6 +13,7 @@ public sealed class OrganizationMemberConfiguration : IEntityTypeConfiguration<O
         b.HasKey(x => x.Id);
         b.Ignore(x => x.DomainEvents);
         b.Ignore(x => x.DisplayName);
+        b.Ignore(x => x.CanBeReinvited);
         b.Property(x => x.Id).HasConversion(x => x.Value, x => new OrganizationMemberId(x)).ValueGeneratedNever();
         b.Property(x => x.OrganizationId).IsRequired();
         b.Property(x => x.AuthGateUserId).IsRequired();

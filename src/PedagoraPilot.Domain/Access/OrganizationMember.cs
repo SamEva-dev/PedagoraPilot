@@ -183,6 +183,27 @@ public sealed class OrganizationMember : AggregateRoot<OrganizationMemberId>
         return new OrganizationMember(OrganizationMemberId.New(), organizationId, authGateUserId, email, firstName, lastName);
     }
 
+    // A null marker denotes legacy data; AuthGate must independently prove Revoked.
+    // Explicit suspension and all in-flight lifecycle/role transitions are ineligible.
+    public bool CanBeReinvited => !IsActive && AccessLifecycleState is (null or "Revoked") &&
+        PendingRoleChangeFrom is null && PendingRoleChangeTo is null;
+
+    public void AcceptReinvitation(AccessInvitation invitation, Guid verifiedAuthGateUserId)
+    {
+        if (invitation.Status != AccessInvitationStatus.Processing ||
+            verifiedAuthGateUserId != AuthGateUserId || !invitation.MatchesReinvitation(this))
+            throw new DomainException("ACCESS_REINVITATION_REVIEW");
+        // Guarded lifecycle remains authoritative; legacy mode keeps its legacy marker.
+        if (AccessLifecycleState == "Revoked") AccessLifecycleState = "Active";
+        AccessLifecycleFrom = null;
+        AccessLifecycleRoles = null;
+        AccessLifecyclePrimaryRole = null;
+        FirstName = Normalize(invitation.FirstName, 120);
+        LastName = Normalize(invitation.LastName, 120);
+        IsActive = true;
+        RegisterStatusChange(true);
+    }
+
     public void SynchronizeIdentity(string email, string firstName, string lastName, bool active)
     {
         if (PendingRoleChangeTo is not null) throw new DomainException("ACCESS_ROLE_TRANSITION_CONFLICT");

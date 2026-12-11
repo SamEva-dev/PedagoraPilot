@@ -66,6 +66,10 @@ public sealed class CertificationCandidate : AggregateRoot<CertificationCandidat
         // A jury decision freezes the assessment record; correction is a separate audited workflow.
         if (Status is CertificationCandidateStatus.AssessmentsValidated or CertificationCandidateStatus.Completed or CertificationCandidateStatus.Published)
             throw new DomainException("CERTIFICATION_CANDIDATE_LOCKED");
+        if (!Enum.IsDefined(outcome))
+            throw new DomainException("CERTIFICATION_ASSESSMENT_OUTCOME_INVALID");
+        if (comment is { Length: > 4000 })
+            throw new DomainException("CERTIFICATION_COMMENT_TOO_LONG");
         var existing = _assessments.SingleOrDefault(x => x.StepDefinitionId == stepId);
         if (existing is not null)
         {
@@ -147,6 +151,8 @@ public sealed class CertificationCandidate : AggregateRoot<CertificationCandidat
         if (decision != CertificationDecision.Absent && requiredStepIds.Any(id =>
                 !_assessments.Any(a => a.StepDefinitionId == id && a.Outcome != CertificationAssessmentOutcome.Pending)))
             throw new DomainException("CERTIFICATION_ASSESSMENTS_INCOMPLETE");
+        if (comment is { Length: > 4000 })
+            throw new DomainException("CERTIFICATION_COMMENT_TOO_LONG");
         Decision = decision;
         DecisionComment = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim();
         DecisionAtUtc = DateTime.UtcNow;

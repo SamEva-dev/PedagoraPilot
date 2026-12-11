@@ -80,6 +80,20 @@ internal static class AttendanceSignatureAccess
         }
     }
 
+    internal static bool MatchesCurrentAttendance(TrainingSession session, AttendanceSheet sheet,
+        SignatureEnvelope envelope, DateTimeOffset now)
+    {
+        try
+        {
+            EnsureSignable(session, sheet, envelope, now);
+            return true;
+        }
+        catch (Exception ex) when (ex is ConflictApplicationException or ForbiddenApplicationException)
+        {
+            return false;
+        }
+    }
+
     private static bool SameOptionalInstant(JsonElement item, DateTimeOffset? instant) =>
         item.ValueKind == JsonValueKind.Null ? !instant.HasValue :
         instant.HasValue && item.GetDateTimeOffset() == instant.Value;
@@ -170,7 +184,7 @@ public sealed class RespondAttendanceSignatureCommandHandler(
 public sealed class GetAttendanceSignatureContentQueryHandler(
     ISignatureEnvelopeRepository repository, ICohortRepository cohorts,
     IProgramOfferingRepository offerings, ICohortTrainerAssignmentRepository assignments,
-    ICurrentUser current, IObjectMapper mapper, IAttendanceSheetRepository sheets)
+    ICurrentUser current, IObjectMapper mapper, IAttendanceSheetRepository sheets, ITrainingSessionRepository sessions)
     : IRequestHandler<GetAttendanceSignatureContentQuery, SignatureContentDto>
 {
     public async Task<SignatureContentDto> Handle(GetAttendanceSignatureContentQuery request, CancellationToken ct)
@@ -193,6 +207,11 @@ public sealed class GetAttendanceSignatureContentQueryHandler(
         var sheet = await sheets.GetBySessionIdAsync(new TrainingSessionId(envelope.SourceId), false, ct);
         var isObsolete = sheet is null || sheet.OrganizationId != envelope.OrganizationId
             || sheet.CohortId.Value != envelope.CohortId || sheet.Version != envelope.SourceVersion;
+        if (!isObsolete && sheet is not null)
+        {
+            var session = await sessions.GetByIdAsync(new TrainingSessionId(envelope.SourceId), false, ct);
+            isObsolete = session is null || !AttendanceSignatureAccess.MatchesCurrentAttendance(session, sheet, envelope, DateTimeOffset.UtcNow);
+        }
         return new SignatureContentDto(SignatureDtoFactory.ToDto(envelope, mapper), envelope.SnapshotJson,
             envelope.ExpiresAtUtc, envelope.ViewedAtUtc, envelope.ResponseComment,
             !isObsolete && self && current.HasPermission(PedagoraPilotPermissionCodes.Signatures.Sign)
@@ -302,29 +321,15 @@ internal static class AttendanceHoursAccess
     internal static AttendanceHoursRowDto Row(TrainingSession session, AttendanceSheet sheet,
         AttendanceEntry entry, IEnumerable<SignatureEnvelope> snapshots, DateTimeOffset now)
     {
-        var realized = session.Status != TrainingSessionStatus.Cancelled && session.EndsAtUtc <= now &&
+        var realized = session.Status is (TrainingSessionStatus.InProgress or TrainingSessionStatus.Completed) && session.EndsAtUtc <= now &&
             entry.Status is (AttendanceStatus.Present or AttendanceStatus.Late) ? entry.PresentMinutes : 0;
         var candidates = snapshots.Where(x => x.OrganizationId == session.OrganizationId &&
             x.SiteId == session.SiteId && x.CohortId == session.CohortId.Value &&
             x.SourceType == SignatureSourceType.Attendance && x.SourceId == session.Id.Value &&
-            x.SourceVersion == sheet.Version && x.EnrollmentId == entry.EnrollmentId).ToArray();
-        var confirmed = 0;
-        if (realized > 0)
-        {
-            foreach (var signature in candidates.Where(x => x.Status == SignatureEnvelopeStatus.Signed))
-            {
-                try
-                {
-                    AttendanceSignatureAccess.EnsureSignable(session, sheet, signature, now);
-                    confirmed = realized;
-                    break;
-                }
-                catch (Exception ex) when (ex is ConflictApplicationException or ForbiddenApplicationException)
-                {
-                    // A stale or inconsistent snapshot is never a confirmation.
-                }
-            }
-        }
+            x.SourceVersion == sheet.Version && x.EnrollmentId == entry.EnrollmentId &&
+            AttendanceSignatureAccess.MatchesCurrentAttendance(session, sheet, x, now)).ToArray();
+        var confirmed = realized > 0 && candidates.Any(x => x.Status == SignatureEnvelopeStatus.Signed)
+            ? realized : 0;
         var state = realized == 0 ? "not_applicable" : confirmed > 0 ? "confirmed" :
             candidates.Any(x => x.Status == SignatureEnvelopeStatus.Declined) ? "contested" : "awaiting_confirmation";
         return new AttendanceHoursRowDto(entry.EnrollmentId.Value, realized, confirmed, realized - confirmed, state);
@@ -357,8 +362,10 @@ public sealed class GetSessionAttendanceHoursQueryHandler(
         if (request.OwnOnly)
         {
             var own = await AttendanceHoursAccess.OwnEnrollmentsAsync(userId, organizationId, learnerProfiles, enrollments, ct);
-            var ownEnrollment = StudentSessionAccess.EnsureParticipant(session, own);
-            signerByEnrollment = new Dictionary<EnrollmentId, Guid?> { [ownEnrollment] = userId };
+            signerByEnrollment = own.Where(x => StudentSessionAccess.IsParticipant(session, x))
+                .ToDictionary(x => x.Id, _ => (Guid?)userId);
+            if (signerByEnrollment.Count == 0)
+                throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         }
         else
         {
@@ -413,7 +420,7 @@ public sealed class GetMyLearnerAttendanceHoursQueryHandler(
         var confirmed = 0;
         var now = DateTimeOffset.UtcNow;
         var allowedCohortCount = 0;
-        foreach (var enrollment in own)
+        foreach (var enrollment in own.Where(x => !request.CohortId.HasValue || x.CohortId.Value == request.CohortId.Value))
         {
             var cohort = await cohorts.GetByIdAsync(enrollment.CohortId, false, ct);
             if (cohort is null || cohort.OrganizationId != organizationId ||
@@ -443,7 +450,7 @@ public sealed class GetMyLearnerAttendanceHoursQueryHandler(
                 confirmed += row.ConfirmedMinutes;
             }
         }
-        if (own.Length > 0 && allowedCohortCount == 0)
+        if ((request.CohortId.HasValue || own.Length > 0) && allowedCohortCount == 0)
             throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         return new LearnerAttendanceHoursDto(realized, confirmed, realized - confirmed);
     }

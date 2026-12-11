@@ -32,3 +32,8 @@ public interface ICohortTrainerAssignmentRepository : IRepository<CohortTrainerA
 {
     Task<CohortTrainerAssignment?> GetByUserAndCohortAsync(Guid organizationId, Guid authGateUserId, CohortId cohortId, bool isTracking = false, CancellationToken cancellationToken = default);
 }
+
+public interface ICohortViewerAssignmentRepository : IRepository<CohortViewerAssignment, CohortViewerAssignmentId>
+{
+    Task<CohortViewerAssignment?> GetByUserAndCohortAsync(Guid organizationId, Guid authGateUserId, CohortId cohortId, bool isTracking = false, CancellationToken cancellationToken = default);
+}

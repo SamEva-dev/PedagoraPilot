@@ -40,4 +40,4 @@ public sealed record ListSessionAttendanceSignaturesQuery(TrainingSessionId Sess
 public sealed record GetSessionAttendanceHoursQuery(TrainingSessionId SessionId, bool OwnOnly = false)
     : IQuery<AttendanceHoursSummaryDto>;
 
-public sealed record GetMyLearnerAttendanceHoursQuery() : IQuery<LearnerAttendanceHoursDto>;
+public sealed record GetMyLearnerAttendanceHoursQuery(Guid? CohortId = null) : IQuery<LearnerAttendanceHoursDto>;

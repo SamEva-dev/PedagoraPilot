@@ -10,3 +10,5 @@ public sealed record EnrollmentCreatedDomainEvent(EnrollmentId EnrollmentId, Lea
 public sealed record EnrollmentStatusChangedDomainEvent(EnrollmentId EnrollmentId, Guid OrganizationId, EnrollmentStatus Status) : DomainEvent;
 
 public sealed record CohortTrainerAssignmentChangedDomainEvent(CohortTrainerAssignmentId AssignmentId, CohortId CohortId, Guid OrganizationId, Guid AuthGateUserId, bool Active) : DomainEvent;
+
+public sealed record CohortViewerAssignmentChangedDomainEvent(CohortViewerAssignmentId AssignmentId, CohortId CohortId, Guid OrganizationId, Guid AuthGateUserId, bool Active) : DomainEvent;
