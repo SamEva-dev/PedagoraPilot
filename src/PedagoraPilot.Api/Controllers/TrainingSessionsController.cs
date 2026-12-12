@@ -17,6 +17,7 @@ public sealed class TrainingSessionsController(IMediator mediator, ICurrentUser 
     public Task<IReadOnlyCollection<TrainingSessionDto>> Get([FromQuery] Guid? cohortId, [FromQuery] DateTimeOffset? fromUtc, [FromQuery] DateTimeOffset? toUtc, [FromQuery] string? type, [FromQuery] string? status, [FromQuery] Guid? siteId, [FromQuery] Guid? programId, CancellationToken ct) => mediator.Send(new GetTrainingSessionsQuery(cohortId.HasValue ? new CohortId(cohortId.Value) : null, fromUtc, toUtc, type, status, siteId, programId), ct);
     [HttpGet("{id:guid}"), HasPermission(PedagoraPilotPermissionCodes.Sessions.View)]
     public Task<TrainingSessionDto> GetById(Guid id, CancellationToken ct) => mediator.Send(new GetTrainingSessionQuery(new TrainingSessionId(id)), ct);
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost, HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
     public async Task<ActionResult<TrainingSessionDto>> Create(CreateTrainingSessionRequest request, CancellationToken ct)
     {

@@ -14,6 +14,7 @@ public sealed class ReferentialsController(IMediator mediator) : ControllerBase
     public Task<IReadOnlyCollection<ReferentialVersionDto>> Get([FromQuery] Guid? programId, [FromQuery] Guid? siteId, CancellationToken ct) => mediator.Send(new GetReferentialsQuery(programId, siteId), ct);
     [HttpGet("api/v1/referential-versions/{versionId:guid}"), HasPermission(PedagoraPilotPermissionCodes.Referentials.View)]
     public Task<ReferentialVersionDetailsDto> GetDetails(Guid versionId, CancellationToken ct) => mediator.Send(new GetReferentialVersionDetailsQuery(versionId), ct);
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("api/v1/referentials/{referentialId:guid}/versions"), HasPermission(PedagoraPilotPermissionCodes.Referentials.Manage)]
     public async Task<ActionResult<ReferentialVersionDto>> CreateVersion(Guid referentialId, CreateReferentialVersionRequest r, CancellationToken ct)
     {
@@ -21,6 +22,7 @@ public sealed class ReferentialsController(IMediator mediator) : ControllerBase
         return Created($"/api/v1/referential-versions/{x.Id}", x);
     }
 
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("api/v1/referential-versions/{versionId:guid}/publish"), HasPermission(PedagoraPilotPermissionCodes.Referentials.Publish)]
     public Task<ReferentialVersionDto> Publish(Guid versionId, CancellationToken ct) => mediator.Send(new PublishReferentialVersionCommand(versionId), ct);
     // Administrative remediation only. Never exposed in the ordinary referential editor.

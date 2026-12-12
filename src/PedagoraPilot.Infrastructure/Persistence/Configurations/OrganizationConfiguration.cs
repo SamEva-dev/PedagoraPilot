@@ -40,6 +40,13 @@ public sealed class OrganizationConfiguration : IEntityTypeConfiguration<Organiz
         builder.Property(x => x.Timezone).HasMaxLength(64).IsRequired();
         builder.Property(x => x.DateFormat).HasMaxLength(32).IsRequired();
         builder.Property(x => x.AcademicYear).HasMaxLength(32).IsRequired();
+        builder.Property(x => x.SiretCheckStatus).HasMaxLength(16).HasDefaultValue("NotChecked").IsRequired();
+        builder.Property(x => x.SiretCheckedValue).HasMaxLength(32).HasDefaultValue(string.Empty).IsRequired();
+        builder.Property(x => x.NdaCheckedValue).HasMaxLength(64).HasDefaultValue(string.Empty).IsRequired();
+        builder.Property(x => x.NdaCheckedSiret).HasMaxLength(32).HasDefaultValue(string.Empty).IsRequired();
+        builder.Property(x => x.NdaCheckStatus).HasMaxLength(16).HasDefaultValue("NotChecked").IsRequired();
+        builder.Property(x => x.SiretCheckedAtUtc);
+        builder.Property(x => x.NdaCheckedAtUtc);
         builder.Property(x => x.VerificationStatus).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(x => x.VerificationComment).HasMaxLength(500).IsRequired();
         builder.Property(x => x.SubscriptionPlan).HasMaxLength(64).IsRequired();

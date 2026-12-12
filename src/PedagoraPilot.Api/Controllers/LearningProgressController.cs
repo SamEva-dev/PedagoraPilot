@@ -17,6 +17,7 @@ public sealed class LearningProgressController(IMediator mediator) : ControllerB
     [HttpGet("referentials/{referentialVersionId:guid}/competencies/catalog")]
     [HasPermission(PedagoraPilotPermissionCodes.Administration.Manage)]
     public Task<IReadOnlyCollection<CompetencyDefinitionDto>> GetCompetencyCatalog(Guid referentialVersionId, CancellationToken ct) => mediator.Send(new GetCompetencyDefinitionCatalogQuery(referentialVersionId), ct);
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("referentials/{referentialVersionId:guid}/competencies")]
     [HasPermission(PedagoraPilotPermissionCodes.Administration.Manage)]
     public Task<CompetencyDefinitionDto> CreateCompetency(Guid referentialVersionId, [FromBody] SaveCompetencyDefinitionRequest request, CancellationToken ct) => mediator.Send(new CreateCompetencyDefinitionCommand(referentialVersionId, request.ParentId, request.Code, request.Title, request.Kind, request.SortOrder, request.Active), ct);
@@ -41,9 +42,11 @@ public sealed class LearningProgressController(IMediator mediator) : ControllerB
     [HttpGet("referentials/{referentialVersionId:guid}/topics/catalog")]
     [HasPermission(PedagoraPilotPermissionCodes.Sheets.Manage)]
     public Task<IReadOnlyCollection<PedagogicalTopicDto>> GetTopicCatalog(Guid referentialVersionId, CancellationToken ct) => mediator.Send(new GetPedagogicalTopicCatalogQuery(referentialVersionId), ct);
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("referentials/{referentialVersionId:guid}/topics")]
     [HasPermission(PedagoraPilotPermissionCodes.Sheets.Manage)]
     public Task<PedagogicalTopicDto> CreateTopic(Guid referentialVersionId, [FromBody] SavePedagogicalTopicRequest request, CancellationToken ct) => mediator.Send(new CreatePedagogicalTopicCommand(referentialVersionId, request.Number, request.Title, request.Category, request.DurationMinutes, request.Reference, request.Active, request.Objective, request.Example, request.Correction), ct);
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("referentials/{referentialVersionId:guid}/topics/import/tp-ecsr-58")]
     [HasPermission(PedagoraPilotPermissionCodes.Sheets.Manage)]
     public Task<IReadOnlyCollection<PedagogicalTopicDto>> ImportTpEcsr58(Guid referentialVersionId, CancellationToken ct) => mediator.Send(new ImportTpEcsr58TopicsCommand(referentialVersionId), ct);

@@ -45,6 +45,11 @@ try
     builder.Host.UseSerilog((context, services, configuration) => configuration.ReadFrom.Configuration(context.Configuration).ReadFrom.Services(services).Enrich.FromLogContext());
     builder.Services.AddScoped<BrandingService>();
     builder.Services.AddControllers();
+    builder.Services.AddSingleton(builder.Configuration.GetSection("OrganizationOnboarding").Get<PedagoraPilot.Application.Organizations.Administration.OrganizationOnboardingOptions>()
+        ?? new PedagoraPilot.Application.Organizations.Administration.OrganizationOnboardingOptions());
+    builder.Services.AddHttpClient<PedagoraPilot.Application.Organizations.Administration.IOrganizationRegistryVerifier,
+        PedagoraPilot.Api.Services.OrganizationRegistryVerifier>(client => client.Timeout = TimeSpan.FromSeconds(8))
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
     builder.Services.AddAuthGateRegistrationTransport();
     builder.Services.AddHttpClient("AuthGateOidcPermissions", client =>
     {
@@ -143,6 +148,7 @@ try
     app.UseMiddleware<ActiveWorkspaceAuthorizationMiddleware>();
     app.UseMiddleware<TenantIdentityMiddleware>();
     app.UseAuthorization();
+    app.UseMiddleware<OrganizationOnboardingMiddleware>();
     app.UseMiddleware<IdempotencyMiddleware>();
     app.MapControllers();
     app.MapHub<NotificationsHub>(builder.Configuration["Realtime:HubPath"] ?? "/hubs/notifications",

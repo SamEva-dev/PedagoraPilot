@@ -27,6 +27,7 @@ public sealed class DocumentsController(IMediator mediator) : ControllerBase
         return File(file.Content, file.ContentType, file.FileName, enableRangeProcessing: true);
     }
 
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(52_428_800)]

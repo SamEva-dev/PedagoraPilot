@@ -23,6 +23,7 @@ public sealed class SitesController(IMediator mediator) : ControllerBase
         return NoContent();
     }
 
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost, HasPermission(PedagoraPilotPermissionCodes.Sites.Manage)]
     public async Task<ActionResult<WorkspaceSiteDto>> Create(Guid organizationId, [FromBody] CreateTrainingSiteRequest request, CancellationToken ct)
     {

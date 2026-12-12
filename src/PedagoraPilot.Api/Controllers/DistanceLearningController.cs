@@ -16,9 +16,11 @@ public sealed class DistanceLearningController(IMediator mediator) : ControllerB
     [HttpGet("live-sessions")]
     [HasPermission(PedagoraPilotPermissionCodes.DistanceLearning.View)]
     public async Task<ActionResult<IReadOnlyCollection<DistanceLearningSessionDto>>> LiveSessions([FromQuery] Guid? cohortId, CancellationToken ct) => Ok(await mediator.Send(new GetDistanceLearningSessionsQuery(cohortId.HasValue ? new CohortId(cohortId.Value) : null), ct));
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("live-sessions")]
     [HasPermission(PedagoraPilotPermissionCodes.DistanceLearning.Manage)]
     public async Task<ActionResult<DistanceLearningSessionDto>> Create([FromBody] CreateDistanceLearningSessionRequest r, CancellationToken ct) => Ok(await mediator.Send(new CreateDistanceLearningSessionCommand(r.SiteId, r.ProgramId, new CohortId(r.CohortId), r.Title, r.TrainerDisplayName, r.TrainerEmail, r.StartsAtUtc, r.EndsAtUtc, r.Platform, r.JoinUrl, r.Objectives), ct));
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("live-sessions/{sessionId:guid}/participants")]
     [HasPermission(PedagoraPilotPermissionCodes.DistanceLearning.Manage)]
     public async Task<ActionResult<DistanceLearningSessionDto>> AddParticipant(Guid sessionId, [FromBody] AddDistanceParticipantRequest r, CancellationToken ct) => Ok(await mediator.Send(new AddDistanceParticipantCommand(new DistanceLearningSessionId(sessionId), new EnrollmentId(r.EnrollmentId), r.DisplayName), ct));
@@ -31,6 +33,7 @@ public sealed class DistanceLearningController(IMediator mediator) : ControllerB
     [HttpGet("async-modules")]
     [HasPermission(PedagoraPilotPermissionCodes.DistanceLearning.View)]
     public async Task<ActionResult<IReadOnlyCollection<AsyncLearningModuleDto>>> Modules([FromQuery] Guid? cohortId, CancellationToken ct) => Ok(await mediator.Send(new GetAsyncLearningModulesQuery(cohortId.HasValue ? new CohortId(cohortId.Value) : null), ct));
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("async-modules")]
     [HasPermission(PedagoraPilotPermissionCodes.DistanceLearning.Manage)]
     public async Task<ActionResult<AsyncLearningModuleDto>> CreateModule([FromBody] CreateAsyncLearningModuleRequest r, CancellationToken ct) => Ok(await mediator.Send(new CreateAsyncLearningModuleCommand(r.SiteId, r.ProgramId, new CohortId(r.CohortId), r.Title, r.Description, r.EstimatedMinutes, r.DueDate, r.TrainerDisplayName, r.ExpectedStudents, r.Steps), ct));

@@ -67,11 +67,13 @@ public sealed class SignaturesController(IMediator mediator, IObjectStorage stor
     public Task<SignatureBatchResultDto> RequestBatch([FromBody] SignatureBatchRequest request, CancellationToken ct)
         => mediator.Send(new RequestSignatureBatchCommand((request.EnvelopeIds ?? Array.Empty<Guid>()).Select(id => new SignatureEnvelopeId(id)).ToArray()), ct);
 
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("observations/daily-summary"), HasPermission(PedagoraPilotPermissionCodes.Signatures.Request)]
     public Task<SignatureEnvelopeDto> CreateDailySummary([FromBody] CreateDailyObservationSummaryRequest request, CancellationToken ct)
         => mediator.Send(new CreateDailyObservationSummaryCommand(new EnrollmentId(request.EnrollmentId),
             request.Date, request.EvaluationIds ?? Array.Empty<Guid>()), ct);
 
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("drafts"), HasPermission(PedagoraPilotPermissionCodes.Signatures.Request)]
     public async Task<ActionResult<SignatureEnvelopeDto>> CreateDraft(
         [FromBody] CreateSignatureDraftRequest request, CancellationToken ct)

@@ -15,6 +15,7 @@ public sealed class CohortsController(IMediator mediator) : ControllerBase
 {
     [HttpGet, HasPermission(PedagoraPilotPermissionCodes.Cohorts.View)]
     public Task<IReadOnlyCollection<CohortDto>> Get([FromQuery] Guid? organizationId, [FromQuery] Guid? siteId, [FromQuery] Guid? programId, CancellationToken ct) => mediator.Send(new GetCohortsQuery(organizationId, siteId, programId), ct);
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost, HasPermission(PedagoraPilotPermissionCodes.Cohorts.Manage)]
     public async Task<ActionResult<CohortDto>> Create(CreateCohortRequest request, CancellationToken ct)
     {
@@ -42,6 +43,7 @@ public sealed class CohortsController(IMediator mediator) : ControllerBase
     /// Queues a learner invitation scoped to this cohort. A LearnerProfile/Enrollment is NOT
     /// created until the invitee accepts and the identity/member provisioning succeeds.
     /// </summary>
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("{id:guid}/invitations"), HasPermission(PedagoraPilotPermissionCodes.Learners.Create)]
     public async Task<IActionResult> InviteLearner(Guid id, [FromBody] InviteCohortLearnerRequest request, CancellationToken ct)
     {
@@ -54,6 +56,7 @@ public sealed class CohortsController(IMediator mediator) : ControllerBase
 
     [HttpGet("{id:guid}/learners"), HasPermission(PedagoraPilotPermissionCodes.Learners.View)]
     public Task<IReadOnlyCollection<LearnerDto>> Learners(Guid id, CancellationToken ct) => mediator.Send(new GetCohortLearnersQuery(new CohortId(id)), ct);
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("{id:guid}/learners"), HasPermission(PedagoraPilotPermissionCodes.Learners.Create)]
     public async Task<ActionResult<LearnerDto>> Enroll(Guid id, EnrollLearnerRequest request, CancellationToken ct)
     {

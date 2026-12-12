@@ -24,6 +24,7 @@ public sealed class DeaReferentialStructureController(IMediator mediator) : Cont
         var result = await mediator.Send(new GetDeaStructureSectionQuery(versionId, section), ct);
         return result is null ? NotFound() : Ok(result);
     }
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPut("api/v1/referential-versions/{versionId:guid}/dea-structure")]
     [HasPermission(PedagoraPilotPermissionCodes.Referentials.Manage)]
     public Task<DeaStructureResult> Put(Guid versionId, [FromBody] JsonElement content, CancellationToken ct,

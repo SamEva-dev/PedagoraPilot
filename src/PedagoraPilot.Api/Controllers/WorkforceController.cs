@@ -20,6 +20,7 @@ public sealed class WorkforceController(IMediator mediator) : ControllerBase
     [HasPermission(PedagoraPilotPermissionCodes.RemoteWork.View)]
     public async Task<ActionResult<RemoteWorkPolicyDto>> Policy(CancellationToken ct)
         => Ok(await mediator.Send(new GetRemoteWorkPolicyQuery(), ct));
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost]
     [HasPermission(PedagoraPilotPermissionCodes.RemoteWork.View)]
     public async Task<ActionResult<RemoteWorkRequestDto>> Create([FromBody] CreateRemoteWorkRequest r, CancellationToken ct) => Ok(await mediator.Send(new CreateRemoteWorkCommand(r.SiteId, r.Date, r.Period, r.StartTime, r.EndTime, r.Comment, r.Activities), ct));

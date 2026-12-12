@@ -87,6 +87,13 @@ public sealed class Organization : AggregateRoot, IAuditableEntity
     public DateTime? VerificationSubmittedAtUtc { get; private set; }
     public DateTime? VerifiedAtUtc { get; private set; }
     public string VerificationComment { get; private set; } = string.Empty;
+    public string SiretCheckStatus { get; private set; } = "NotChecked";
+    public DateTime? SiretCheckedAtUtc { get; private set; }
+    public string NdaCheckStatus { get; private set; } = "NotChecked";
+    public DateTime? NdaCheckedAtUtc { get; private set; }
+    public string SiretCheckedValue { get; private set; } = string.Empty;
+    public string NdaCheckedValue { get; private set; } = string.Empty;
+    public string NdaCheckedSiret { get; private set; } = string.Empty;
     public DateTime? OnboardingCompletedAtUtc { get; private set; }
     public string SubscriptionPlan { get; private set; } = "trial";
     public OrganizationSubscriptionStatus SubscriptionStatus { get; private set; } = OrganizationSubscriptionStatus.Trial;
@@ -193,14 +200,34 @@ public sealed class Organization : AggregateRoot, IAuditableEntity
         if (remoteWorkMaxDaysPerWeek is < 0 or > 7)
             throw new DomainException("REMOTE_WORK_MAX_DAYS_INVALID");
 
+        var nextSiret = NormalizeSiret(siret, countryCode);
+        var nextNda = NormalizeText(trainingDeclarationNumber);
+        var nextCountry = NormalizeCountry(countryCode);
+        if (Siret != nextSiret || CountryCode != nextCountry || LegalName != legalName.Trim())
+        {
+            SiretCheckStatus = "NotChecked";
+            SiretCheckedAtUtc = null;
+            SiretCheckedValue = string.Empty;
+            NdaCheckStatus = "NotChecked";
+            NdaCheckedAtUtc = null;
+            NdaCheckedValue = string.Empty;
+            NdaCheckedSiret = string.Empty;
+        }
+        if (TrainingDeclarationNumber != nextNda)
+        {
+            NdaCheckStatus = "NotChecked";
+            NdaCheckedAtUtc = null;
+            NdaCheckedValue = string.Empty;
+            NdaCheckedSiret = string.Empty;
+        }
         LegalName = legalName.Trim();
         ShortName = string.IsNullOrWhiteSpace(shortName) ? LegalName : shortName.Trim();
-        Siret = NormalizeSiret(siret, countryCode);
-        TrainingDeclarationNumber = NormalizeText(trainingDeclarationNumber);
+        Siret = nextSiret;
+        TrainingDeclarationNumber = nextNda;
         Address = NormalizeText(address);
         PostalCode = NormalizeText(postalCode);
         City = NormalizeText(city);
-        CountryCode = NormalizeCountry(countryCode);
+        CountryCode = nextCountry;
         OwnerEmail = NormalizeEmail(email);
         OwnerPhone = string.IsNullOrWhiteSpace(phone) ? null : phone.Trim();
         Website = NormalizeText(website);
@@ -233,6 +260,29 @@ public sealed class Organization : AggregateRoot, IAuditableEntity
         RaiseDomainEvent(@event);
     }
 
+
+    public void RecordRegistryChecks(string? siretResult, string? ndaResult)
+    {
+        if (siretResult is not null)
+        {
+            SiretCheckStatus = ValidateRegistryResult(siretResult);
+            SiretCheckedAtUtc = DateTime.UtcNow;
+            SiretCheckedValue = Siret;
+        }
+        if (ndaResult is not null)
+        {
+            NdaCheckStatus = ValidateRegistryResult(ndaResult);
+            NdaCheckedAtUtc = DateTime.UtcNow;
+            NdaCheckedValue = TrainingDeclarationNumber;
+            NdaCheckedSiret = Siret;
+        }
+        UpdatedAtUtc = DateTime.UtcNow;
+        Version++;
+        RaiseDomainEvent(new OrganizationAdministrationUpdatedDomainEvent(Id));
+    }
+
+    private static string ValidateRegistryResult(string result) => result is "Verified" or "Invalid" or "Unavailable"
+        ? result : throw new DomainException("ORGANIZATION_REGISTRY_RESULT_INVALID");
 
     public void SubmitVerification()
     {

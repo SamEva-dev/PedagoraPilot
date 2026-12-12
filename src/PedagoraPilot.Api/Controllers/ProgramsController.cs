@@ -13,6 +13,7 @@ public sealed class ProgramsController(IMediator mediator) : ControllerBase
     [HttpGet, HasPermission(PedagoraPilotPermissionCodes.Programs.View)]
     public Task<IReadOnlyCollection<TrainingProgramDto>> Get([FromQuery] Guid? organizationId, [FromQuery] Guid? siteId, CancellationToken ct) => mediator.Send(new GetProgramsQuery(organizationId, siteId), ct);
     
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost, HasPermission(PedagoraPilotPermissionCodes.Programs.Manage)]
     public async Task<ActionResult<TrainingProgramDto>> Create(CreateProgramRequest r, CancellationToken ct)
     {
@@ -38,6 +39,7 @@ public sealed class ProgramsController(IMediator mediator) : ControllerBase
     public Task<TrainingProgramDto> AssignResponsible(Guid id, AssignProgramResponsibleRequest r, CancellationToken ct)
         => mediator.Send(new AssignProgramResponsibleCommand(id, r.AuthGateUserId), ct);
 
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPut("{id:guid}/sites/{siteId:guid}/offering"), HasPermission(PedagoraPilotPermissionCodes.Programs.Manage)]
     public Task<ProgramOfferingDto> Offering(Guid id, Guid siteId, SetProgramOfferingRequest r, CancellationToken ct) => mediator.Send(new SetProgramOfferingCommand(id, siteId, r.Active), ct);
 }

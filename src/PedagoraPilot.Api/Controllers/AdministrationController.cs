@@ -18,6 +18,28 @@ public sealed class AdministrationController(IMediator mediator) : ControllerBas
     public async Task<ActionResult<OrganizationAdministrationDto>> Get(Guid organizationId, CancellationToken ct)
         => Ok(await mediator.Send(new GetOrganizationAdministrationQuery(organizationId), ct));
 
+    [HttpGet("onboarding/status")]
+    public async Task<ActionResult<OrganizationOnboardingStatus>> OnboardingStatus(Guid organizationId,
+        [FromServices] PedagoraPilot.Application.Abstractions.Persistence.IOrganizationRepository organizations,
+        [FromServices] PedagoraPilot.Application.Abstractions.Security.ICurrentUser current,
+        [FromServices] OrganizationOnboardingOptions options, CancellationToken ct)
+    {
+        PedagoraPilot.Application.Abstractions.Security.TenantScope.Ensure(current, organizationId);
+        if (current.OrganizationId != organizationId) return Forbid();
+        var organization = await organizations.GetByIdAsync(organizationId, false, ct);
+        if (organization is null) return NotFound();
+        Response.Headers.CacheControl = "no-store";
+        return Ok(OrganizationOnboardingPolicy.Evaluate(organization, options));
+    }
+
+    public sealed record RegistryVerificationRequest(uint ExpectedVersion);
+
+    [HttpPost("onboarding/verify-registries")]
+    [HasPermission(PedagoraPilotPermissionCodes.Organization.Manage)]
+    public async Task<ActionResult<OrganizationOnboardingStatus>> VerifyRegistries(Guid organizationId,
+        RegistryVerificationRequest request, CancellationToken ct)
+        => Ok(await mediator.Send(new VerifyOrganizationRegistriesCommand(organizationId, request.ExpectedVersion), ct));
+
     [HttpPut]
     [HasPermission(PedagoraPilotPermissionCodes.Organization.Manage)]
     public async Task<ActionResult<OrganizationAdministrationDto>> Update(

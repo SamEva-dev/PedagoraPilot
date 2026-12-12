@@ -241,6 +241,7 @@ public sealed class AccessController(
         Guid? SiteId, Guid? ProgramId, Guid? CohortId, Guid? ExamSessionId,
         string? Phone = null, DateOnly? BirthDate = null, DateOnly? EnrolledOn = null);
 
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("invite"), HasPermission(PedagoraPilotPermissionCodes.Access.Manage)]
     public async Task<IActionResult> Invite([FromBody] InviteRequest body, CancellationToken ct)
     {
@@ -872,6 +873,7 @@ public sealed class AccessController(
 
     public sealed record AddBusinessAssignmentRequest(string Role, Guid CohortId, bool MakePedagogicalManager = false);
 
+    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("{userId:guid}/assignments"), HasPermission(PedagoraPilotPermissionCodes.Access.Manage)]
     public async Task<IActionResult> AddAssignment(Guid userId, [FromBody] AddBusinessAssignmentRequest body, CancellationToken ct)
     {
