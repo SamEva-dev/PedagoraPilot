@@ -73,7 +73,8 @@ public sealed class GetOrganizationAdministrationQueryHandler(
 
 public sealed class UpdateOrganizationAdministrationCommandHandler(
     IOrganizationRepository organizations,
-    ICurrentUser current)
+    ICurrentUser current,
+    OrganizationOnboardingOptions onboardingOptions)
     : IRequestHandler<UpdateOrganizationAdministrationCommand, OrganizationAdministrationDto>
 {
     public async Task<OrganizationAdministrationDto> Handle(UpdateOrganizationAdministrationCommand command, CancellationToken ct)
@@ -88,8 +89,7 @@ public sealed class UpdateOrganizationAdministrationCommandHandler(
         // EF Core also checks Organization.Version when committing concurrent transactions.
         if (r.ExpectedVersion is null || r.ExpectedVersion.Value != organization.Version)
             throw new ConflictApplicationException(ErrorKeys.ConcurrencyConflict);
-        if (string.IsNullOrWhiteSpace(r.LegalName))
-            throw new ValidationApplicationException("ORGANIZATION_LEGAL_NAME_REQUIRED");
+        OrganizationOnboardingPolicy.ValidateProfileUpdate(organization, r, onboardingOptions);
         OrganizationContactValidation.Validate(r.Country, r.PostalCode, r.Website);
         organization.UpdateAdministration(
             r.LegalName, r.ShortName, r.Siret, r.TrainingDeclarationNumber, r.Address, r.PostalCode,

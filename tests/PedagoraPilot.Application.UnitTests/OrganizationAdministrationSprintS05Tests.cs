@@ -15,7 +15,7 @@ public sealed class OrganizationAdministrationSprintS05Tests
     public async Task Update_requires_explicit_version_and_rejects_stale_write()
     {
         var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
-        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id));
+        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id), new OrganizationOnboardingOptions());
         var before = org.Version;
 
         var missing = () => handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, Request(null)), CancellationToken.None);
@@ -35,7 +35,7 @@ public sealed class OrganizationAdministrationSprintS05Tests
     public async Task Update_rejects_cross_tenant_request()
     {
         var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
-        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(Guid.NewGuid()));
+        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(Guid.NewGuid()), new OrganizationOnboardingOptions());
         var action = () => handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, Request(org.Version)), CancellationToken.None);
         await action.Should().ThrowAsync<ForbiddenApplicationException>();
     }
@@ -49,7 +49,7 @@ public sealed class OrganizationAdministrationSprintS05Tests
     public async Task Invalid_contact_fields_are_rejected_before_mutation(string country, string postal, string website, string error)
     {
         var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
-        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id));
+        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id), new OrganizationOnboardingOptions());
         var before = org.Version;
         var request = Request(before) with { Country = country, PostalCode = postal, Website = website };
         var action = () => handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, request), CancellationToken.None);
@@ -64,11 +64,74 @@ public sealed class OrganizationAdministrationSprintS05Tests
     public async Task Valid_optional_contact_fields_are_saved(string country, string postal, string website)
     {
         var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
-        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id));
+        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id), new OrganizationOnboardingOptions());
         var saved = await handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id,
             Request(org.Version) with { Country = country, PostalCode = postal, Website = website }), CancellationToken.None);
         saved.PostalCode.Should().Be(postal);
         saved.Website.Should().Be(website);
+    }
+
+    [Theory]
+    [InlineData("legal", "ORGANIZATION_LEGAL_NAME_REQUIRED")]
+    [InlineData("short", "ORGANIZATION_SHORT_NAME_REQUIRED")]
+    [InlineData("country", "ORGANIZATION_COUNTRY_REQUIRED")]
+    [InlineData("address", "ORGANIZATION_ADDRESS_REQUIRED")]
+    [InlineData("postal", "ORGANIZATION_POSTAL_CODE_REQUIRED")]
+    [InlineData("city", "ORGANIZATION_CITY_REQUIRED")]
+    [InlineData("email", "ORGANIZATION_EMAIL_REQUIRED")]
+    [InlineData("phone", "ORGANIZATION_PHONE_REQUIRED")]
+    [InlineData("manager", "ORGANIZATION_MANAGER_REQUIRED")]
+    public async Task Complete_identity_cannot_be_cleared(string field, string error)
+    {
+        var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
+        var options = new OrganizationOnboardingOptions();
+        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id), options);
+        var complete = Request(org.Version) with { Address = "10 rue du Test", PostalCode = "06000", City = "Nice", Phone = "0400000002", ManagerName = "Test" };
+        var saved = await handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, complete), CancellationToken.None);
+        OrganizationOnboardingPolicy.Evaluate(org, options).Ready.Should().BeTrue();
+        var draft = complete with { ExpectedVersion = saved.Version, Website = "https://example.com" };
+        draft = field switch
+        {
+            "legal" => draft with { LegalName = " " }, "short" => draft with { ShortName = " " },
+            "country" => draft with { Country = " " }, "address" => draft with { Address = " " },
+            "postal" => draft with { PostalCode = " " }, "city" => draft with { City = " " },
+            "email" => draft with { Email = " " }, "phone" => draft with { Phone = " " },
+            _ => draft with { ManagerName = " " }
+        };
+        var action = () => handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, draft), CancellationToken.None);
+        (await action.Should().ThrowAsync<ValidationApplicationException>()).Which.ErrorKey.Should().Be(error);
+        org.Version.Should().Be(saved.Version);
+        org.Website.Should().Be(saved.Website);
+        OrganizationOnboardingPolicy.Evaluate(org, options).Ready.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Partial_initial_profile_can_be_saved_then_completed_and_optional_fields_cleared()
+    {
+        var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
+        var options = new OrganizationOnboardingOptions();
+        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id), options);
+        await handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, Request(org.Version)), CancellationToken.None);
+        OrganizationOnboardingPolicy.Evaluate(org, options).Ready.Should().BeFalse();
+        var complete = Request(org.Version) with { Address = "10 rue du Test", PostalCode = "06000", City = "Nice", Phone = "0400000002", ManagerName = "Test", Website = "https://example.com" };
+        await handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, complete), CancellationToken.None);
+        OrganizationOnboardingPolicy.Evaluate(org, options).Ready.Should().BeTrue();
+        await handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, complete with { ExpectedVersion = org.Version, Website = "" }), CancellationToken.None);
+        OrganizationOnboardingPolicy.Evaluate(org, options).Ready.Should().BeTrue();
+        org.Website.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Disabled_complete_profile_policy_retains_optional_contact_fields()
+    {
+        var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
+        var options = new OrganizationOnboardingOptions { RequireCompleteProfile = false };
+        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id), options);
+        var complete = Request(org.Version) with { Address = "10 rue du Test", PostalCode = "06000", City = "Nice", Phone = "0400000002", ManagerName = "Test" };
+        await handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, complete), CancellationToken.None);
+        await handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, complete with { ExpectedVersion = org.Version, Address = "" }), CancellationToken.None);
+        org.Address.Should().BeEmpty();
+        OrganizationOnboardingPolicy.Evaluate(org, options).Ready.Should().BeTrue();
     }
 
     private static UpdateOrganizationAdministrationRequest Request(uint? expectedVersion) => new(
