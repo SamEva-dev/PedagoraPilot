@@ -17,4 +17,7 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Itech.Security.AuthGate" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Reporting/Translations/audit.*.json" WithCulture="false" />
+  </ItemGroup>
 </Project>

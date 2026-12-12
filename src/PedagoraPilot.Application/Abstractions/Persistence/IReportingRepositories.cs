@@ -23,6 +23,6 @@ public interface IReportingReadRepository
     Task<LearnerDetailReportDto?> GetMyLearnerDetailAsync(Guid authGateUserId, Guid? organizationScope, Guid? cohortId = null, CancellationToken ct = default);
     Task<IReadOnlyCollection<CertificationSuccessRecordDto>> GetCertificationSuccessAsync(Guid organizationId, CancellationToken ct = default);
     Task<IReadOnlyCollection<ReportingTrendPointDto>> GetAttendanceTrendAsync(Guid cohortId, Guid? organizationScope, DateOnly from, DateOnly to, CancellationToken ct = default);
-    Task<PagedAuditDto> GetAuditAsync(Guid? organizationId, string? action, string? entityType, Guid? userId, DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize, CancellationToken ct = default);
+    Task<PagedAuditDto> GetAuditAsync(Guid? organizationId, string? action, string? entityType, Guid? userId, DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize, CancellationToken ct = default, AuditFilterDto? filter = null);
     Task<IReadOnlyCollection<CohortExportRowDto>> GetCohortExportRowsAsync(Guid cohortId, Guid? organizationScope, CancellationToken ct = default);
 }

@@ -12,5 +12,5 @@ public sealed record GetLearnerDetailQuery(Guid LearnerProfileId, Guid? CohortId
 public sealed record GetMyLearnerDetailQuery(Guid? CohortId = null) : IRequest<LearnerDetailReportDto>;
 public sealed record GetCertificationSuccessQuery(Guid OrganizationId) : IRequest<IReadOnlyCollection<CertificationSuccessRecordDto>>;
 public sealed record GetAttendanceTrendQuery(Guid CohortId, DateOnly From, DateOnly To) : IRequest<IReadOnlyCollection<ReportingTrendPointDto>>;
-public sealed record GetAuditQuery(Guid? OrganizationId, string? Action, string? EntityType, Guid? UserId, DateTimeOffset? From, DateTimeOffset? To, int Page = 1, int PageSize = 50) : IRequest<PagedAuditDto>;
+public sealed record GetAuditQuery(Guid? OrganizationId, string? Action, string? EntityType, Guid? UserId, DateTimeOffset? From, DateTimeOffset? To, int Page = 1, int PageSize = 50, AuditFilterDto? Filter = null, int? ExportLimit = null) : IRequest<PagedAuditDto>;
 public sealed record ExportCohortReportQuery(Guid CohortId) : IRequest<ReportExportDto>;

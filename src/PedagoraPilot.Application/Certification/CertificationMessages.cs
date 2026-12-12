@@ -13,8 +13,8 @@ public sealed record PlanCertificationExamSessionCommand(CertificationExamSessio
 public sealed record StartCertificationExamSessionCommand(CertificationExamSessionId SessionId) : ICommand<CertificationExamSessionDto>;
 public sealed record RegisterCohortCandidatesCommand(CertificationExamSessionId SessionId) : ICommand<int>;
 public sealed record EvaluateCertificationEligibilityCommand(CertificationCandidateId CandidateId, bool Eligible, IReadOnlyCollection<string> Blockers) : ICommand<CertificationCandidateDto>;
-public sealed record RecordCertificationAssessmentCommand(CertificationCandidateId CandidateId, CertificationStepDefinitionId StepDefinitionId, string JuryDisplayName, string Outcome, decimal? Score, string? Comment) : ICommand<CertificationCandidateDto>;
-public sealed record RecordCertificationAssessmentBatchCommand(CertificationCandidateId CandidateId, IReadOnlyCollection<RecordCertificationAssessmentRequest>? Assessments, bool Finalize) : ICommand<CertificationCandidateDto>;
+public sealed record RecordCertificationAssessmentCommand(CertificationCandidateId CandidateId, CertificationStepDefinitionId StepDefinitionId, string JuryDisplayName, string Outcome, decimal? Score, string? Comment, string? AuditReason = null) : ICommand<CertificationCandidateDto>;
+public sealed record RecordCertificationAssessmentBatchCommand(CertificationCandidateId CandidateId, IReadOnlyCollection<RecordCertificationAssessmentRequest>? Assessments, bool Finalize, string? AuditReason = null) : ICommand<CertificationCandidateDto>;
 public sealed record RecordCertificationDecisionCommand(CertificationCandidateId CandidateId, string Decision, string? Comment) : ICommand<CertificationCandidateDto>;
 public sealed record PublishCertificationResultsCommand(CertificationExamSessionId SessionId) : ICommand<CertificationExamSessionDto>;
 public sealed record AssignJuryCommand(CertificationExamSessionId SessionId, Guid AuthGateUserId, string DisplayName, string Role) : ICommand<JuryAssignmentDto>, ISerializableTransactionalRequest;

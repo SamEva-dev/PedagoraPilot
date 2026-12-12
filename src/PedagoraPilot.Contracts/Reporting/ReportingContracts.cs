@@ -16,8 +16,21 @@ public sealed record CohortDrivingObservationDto(Guid Id, Guid EnrollmentId, str
 public sealed record CohortLearnerDashboardDto(Guid EnrollmentId, Guid LearnerProfileId, string FirstName, string LastName, string EnrollmentStatus, int PlannedMinutes, int CompletedMinutes, int CatchupMinutes, int PreparedTopics, int PresentedTopics, int ValidatedTopics, int ReworkTopics, int TotalTopics, decimal AverageCompetencyProgress, IReadOnlyDictionary<string, decimal> Competencies, int AttendanceExpectedMinutes, int AttendancePresentMinutes, decimal AttendanceRate, int PresentCount, int LateCount, int AbsentCount, int ExcusedCount, int ClassroomMinutes, int DrivingMinutes, int InternshipMinutes);
 
 public sealed record ReportingTrendPointDto(DateOnly Date, decimal Value);
-public sealed record AuditEntryDto(Guid Id, Guid? OrganizationId, Guid? UserId, string? UserDisplayName, string Action, string EntityType, string? EntityId, string? Route, string? CorrelationId, string? TraceId, string? IpAddress, DateTimeOffset OccurredAtUtc);
-public sealed record PagedAuditDto(IReadOnlyCollection<AuditEntryDto> Items, int Page, int PageSize, long Total);
+public sealed record AuditEntryDto(Guid Id, Guid? OrganizationId, Guid? UserId, string? UserDisplayName, string Action, string EntityType, string? EntityId, string? Route, string? CorrelationId, string? TraceId, string? IpAddress, DateTimeOffset OccurredAtUtc)
+{
+    public string Category { get; init; } = "other";
+    public string ActionKey { get; init; } = "audit.actions.other";
+    public string? EntityLabel { get; init; }
+    public IReadOnlyCollection<AuditFieldChange> Changes { get; init; } = Array.Empty<AuditFieldChange>();
+    public string? Reason { get; init; }
+    public IReadOnlyCollection<string> ActorRoles { get; init; } = Array.Empty<string>();
+    // True only when a historical name is resolved from the current member directory.
+    public bool ActorNameResolvedFromDirectory { get; init; }
+}
+public sealed record PagedAuditDto(IReadOnlyCollection<AuditEntryDto> Items, int Page, int PageSize, long Total)
+{
+    public string? OrganizationName { get; init; }
+}
 public sealed record ReportExportDto(string FileName, string ContentType, byte[] Content);
 public sealed record CohortExportRowDto(Guid EnrollmentId, string LastName, string FirstName, string Email, string Status, int PlannedMinutes, int CompletedMinutes, int CatchupMinutes, int ValidatedTopics, int TotalTopics, decimal AverageCompetencyProgress);
 

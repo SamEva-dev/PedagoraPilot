@@ -1,3 +1,4 @@
+using PedagoraPilot.Application.Abstractions.Audit;
 using DomainRelay.Abstractions;
 using DomainRelay.Mapping.Abstractions.Services;
 using Microsoft.EntityFrameworkCore;
@@ -259,7 +260,7 @@ public sealed class CreateWorkplacePeriodCommandHandler(IEnrollmentRepository en
     }
 }
 
-public sealed class UpdateWorkplacePeriodCommandHandler(IWorkplacePeriodRepository periods, ICohortRepository cohorts, IPersonRepository people, ILearnerProfileRepository profiles, IEnrollmentRepository enrollments, IObjectMapper mapper, ICurrentUser current, WorkplaceContextualAccess contextualAccess, IWorkplaceTutorAssignmentRepository tutorAssignments) : IRequestHandler<UpdateWorkplacePeriodCommand, WorkplacePeriodDto>
+public sealed class UpdateWorkplacePeriodCommandHandler(IWorkplacePeriodRepository periods, ICohortRepository cohorts, IPersonRepository people, ILearnerProfileRepository profiles, IEnrollmentRepository enrollments, IObjectMapper mapper, ICurrentUser current, WorkplaceContextualAccess contextualAccess, IWorkplaceTutorAssignmentRepository tutorAssignments, AuditChangeCapture? auditCapture = null) : IRequestHandler<UpdateWorkplacePeriodCommand, WorkplacePeriodDto>
 {
     public async Task<WorkplacePeriodDto> Handle(UpdateWorkplacePeriodCommand r, CancellationToken ct)
     {
@@ -278,12 +279,14 @@ public sealed class UpdateWorkplacePeriodCommandHandler(IWorkplacePeriodReposito
         if (!string.Equals(p.TutorEmail?.Trim(), r.TutorEmail?.Trim(), StringComparison.OrdinalIgnoreCase)
             && await tutorAssignments.HasAnyAssignmentAsync(p.OrganizationId, p.Id.Value, ct))
             throw new ConflictApplicationException("WORKPLACE_TUTOR_REASSIGNMENT_REQUIRED");
+        var auditBefore = AuditChangeCapture.Workplace(p);
         p.UpdateDetails(r.Company, r.City, r.TutorName, r.TutorEmail, r.TutorPhone, r.StartDate, r.EndDate, WorkplaceDtoFactory.Minutes(r.PlannedHours), r.TrainerVisible, r.Notes);
+        auditCapture?.Record(r, auditBefore, AuditChangeCapture.Workplace(p), null);
         return await WorkplaceDtoFactory.Period(p, people, profiles, enrollments, mapper, ct);
     }
 }
 
-public sealed class UpdateWorkplaceHoursCommandHandler(IWorkplacePeriodRepository periods, IPersonRepository people, ILearnerProfileRepository profiles, IEnrollmentRepository enrollments, IObjectMapper mapper, ICurrentUser current, WorkplaceContextualAccess contextualAccess) : IRequestHandler<UpdateWorkplaceHoursCommand, WorkplacePeriodDto>
+public sealed class UpdateWorkplaceHoursCommandHandler(IWorkplacePeriodRepository periods, IPersonRepository people, ILearnerProfileRepository profiles, IEnrollmentRepository enrollments, IObjectMapper mapper, ICurrentUser current, WorkplaceContextualAccess contextualAccess, AuditChangeCapture? auditCapture = null) : IRequestHandler<UpdateWorkplaceHoursCommand, WorkplacePeriodDto>
 {
     public async Task<WorkplacePeriodDto> Handle(UpdateWorkplaceHoursCommand r, CancellationToken ct)
     {
@@ -291,7 +294,9 @@ public sealed class UpdateWorkplaceHoursCommandHandler(IWorkplacePeriodRepositor
         TenantScope.Ensure(current, p.OrganizationId);
         await contextualAccess.EnsureAsync(p, manage: true, ct);
         WorkplaceDtoFactory.EnsureTrainerVisibility(p, current);
+        var auditBefore = AuditChangeCapture.Workplace(p);
         p.RecordCompletedMinutes(WorkplaceDtoFactory.Minutes(r.CompletedHours), r.TutorObservation);
+        auditCapture?.Record(r, auditBefore, AuditChangeCapture.Workplace(p), null);
         return await WorkplaceDtoFactory.Period(p, people, profiles, enrollments, mapper, ct);
     }
 

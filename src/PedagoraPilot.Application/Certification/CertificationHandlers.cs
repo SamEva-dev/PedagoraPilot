@@ -1,3 +1,4 @@
+using PedagoraPilot.Application.Abstractions.Audit;
 using Microsoft.Extensions.Configuration;
 using System.Text.Json;
 using DomainRelay.Abstractions;
@@ -339,7 +340,7 @@ public sealed class EvaluateCertificationEligibilityCommandHandler(ICertificatio
     }
 }
 
-public sealed class RecordCertificationAssessmentCommandHandler(ICertificationCandidateRepository candidates, ICertificationSchemeRepository schemes, ICertificationExamSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IJuryAssignmentRepository juries, IOrganizationMemberRepository members, ICurrentUser current, IConfiguration configuration) : IRequestHandler<RecordCertificationAssessmentCommand, CertificationCandidateDto>
+public sealed class RecordCertificationAssessmentCommandHandler(ICertificationCandidateRepository candidates, ICertificationSchemeRepository schemes, ICertificationExamSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IJuryAssignmentRepository juries, IOrganizationMemberRepository members, ICurrentUser current, IConfiguration configuration, AuditChangeCapture? auditCapture = null) : IRequestHandler<RecordCertificationAssessmentCommand, CertificationCandidateDto>
 {
     public async Task<CertificationCandidateDto> Handle(RecordCertificationAssessmentCommand r, CancellationToken ct)
     {
@@ -364,7 +365,11 @@ public sealed class RecordCertificationAssessmentCommandHandler(ICertificationCa
         if (!Enum.TryParse<CertificationAssessmentOutcome>(r.Outcome, true, out var outcome) || !Enum.IsDefined(outcome))
             throw new ValidationApplicationException(ErrorKeys.CertificationAssessmentOutcomeInvalid);
         var author = await CertificationActorAccess.ResolveAssessmentAuthorAsync(session, members, current, ct);
+        var auditBefore = AuditChangeCapture.Certification(x);
         x.RecordAssessment(r.StepDefinitionId, author, outcome, r.Score, r.Comment);
+        var auditAfter = AuditChangeCapture.Certification(x);
+        var reason = AuditCorrectionReason.Validate(r.AuditReason, auditBefore, auditAfter, "certification.", v => v.Field is not ("certification.outcome" or "certification.score"));
+        auditCapture?.Record(r, auditBefore, auditAfter, reason);
         return CertMap.Candidate(x);
     }
 }
@@ -379,7 +384,7 @@ public sealed class RecordCertificationAssessmentBatchCommandHandler(
     IProgramOfferingRepository offerings,
     IJuryAssignmentRepository juries,
     IOrganizationMemberRepository members,
-    ICurrentUser current, IConfiguration configuration) : IRequestHandler<RecordCertificationAssessmentBatchCommand, CertificationCandidateDto>
+    ICurrentUser current, IConfiguration configuration, AuditChangeCapture? auditCapture = null) : IRequestHandler<RecordCertificationAssessmentBatchCommand, CertificationCandidateDto>
 {
     public async Task<CertificationCandidateDto> Handle(RecordCertificationAssessmentBatchCommand r, CancellationToken ct)
     {
@@ -417,13 +422,17 @@ public sealed class RecordCertificationAssessmentBatchCommandHandler(
             items.Add(new CertificationAssessmentInput(new CertificationStepDefinitionId(assessment.StepDefinitionId),
                 author, outcome, assessment.Score, assessment.Comment));
         }
+        var auditBefore = AuditChangeCapture.Certification(candidate);
         candidate.RecordAssessmentBatch(items, scheme.Steps.Select(step => step.Id).ToArray(), r.Finalize);
         // ITransactionalRequest -> UnitOfWorkBehavior commits the aggregate and its events atomically.
+        var auditAfter = AuditChangeCapture.Certification(candidate);
+        var reason = AuditCorrectionReason.Validate(r.AuditReason, auditBefore, auditAfter, "certification.", v => v.Field is not ("certification.outcome" or "certification.score"));
+        auditCapture?.Record(r, auditBefore, auditAfter, reason);
         return CertMap.Candidate(candidate);
     }
 }
 
-public sealed class RecordCertificationDecisionCommandHandler(ICertificationCandidateRepository candidates, ICertificationExamSessionRepository sessions, ICertificationSchemeRepository schemes, ICohortRepository cohorts, IProgramOfferingRepository offerings, ICurrentUser current) : IRequestHandler<RecordCertificationDecisionCommand, CertificationCandidateDto>
+public sealed class RecordCertificationDecisionCommandHandler(ICertificationCandidateRepository candidates, ICertificationExamSessionRepository sessions, ICertificationSchemeRepository schemes, ICohortRepository cohorts, IProgramOfferingRepository offerings, ICurrentUser current, AuditChangeCapture? auditCapture = null) : IRequestHandler<RecordCertificationDecisionCommand, CertificationCandidateDto>
 {
     public async Task<CertificationCandidateDto> Handle(RecordCertificationDecisionCommand r, CancellationToken ct)
     {
@@ -443,7 +452,9 @@ public sealed class RecordCertificationDecisionCommandHandler(ICertificationCand
         var scheme = await schemes.Query(false).Include(a => a.Steps)
             .SingleOrDefaultAsync(a => a.Id == examSession.SchemeId, ct)
             ?? throw new NotFoundApplicationException(ErrorKeys.CertificationSchemeNotFound);
+        var auditBefore = AuditChangeCapture.Certification(x);
         x.Decide(d, r.Comment, scheme.Steps.Select(step => step.Id).ToArray());
+        auditCapture?.Record(r, auditBefore, AuditChangeCapture.Certification(x), null);
         return CertMap.Candidate(x);
     }
 }

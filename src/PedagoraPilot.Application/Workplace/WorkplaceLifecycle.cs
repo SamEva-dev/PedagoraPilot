@@ -1,3 +1,4 @@
+using PedagoraPilot.Application.Abstractions.Audit;
 using DomainRelay.Abstractions;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
@@ -29,7 +30,7 @@ public sealed class ChangeWorkplaceLifecycleCommandHandler(
     IWorkplaceTutorAssignmentRepository assignments,
     IAccessInvitationRepository invitations,
     ICurrentUser current,
-    WorkplaceContextualAccess access)
+    WorkplaceContextualAccess access, AuditChangeCapture? auditCapture = null)
     : IRequestHandler<ChangeWorkplaceLifecycleCommand, bool>
 {
     public async Task<bool> Handle(ChangeWorkplaceLifecycleCommand request, CancellationToken ct)
@@ -47,6 +48,7 @@ public sealed class ChangeWorkplaceLifecycleCommandHandler(
         await invitations.AcquireCreationLockAsync(period.OrganizationId, $"workplace-period:{request.PeriodId:N}", ct);
         // Refresh inside the serialized transaction; the first load may be stale.
         // A concurrent reassignment takes the same lock before committing.
+        var auditBefore = AuditChangeCapture.Workplace(period);
         switch (request.Action)
         {
             case "cancel": period.Cancel(request.Reason ?? "", actor); break;
@@ -65,6 +67,7 @@ public sealed class ChangeWorkplaceLifecycleCommandHandler(
                 if (invite?.Status == AccessInvitationStatus.Pending) invite.Cancel();
             }
         }
+        auditCapture?.Record(request, auditBefore, AuditChangeCapture.Workplace(period), request.Reason);
         return true;
     }
 }

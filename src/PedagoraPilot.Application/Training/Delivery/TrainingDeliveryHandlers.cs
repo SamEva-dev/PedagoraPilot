@@ -1,3 +1,4 @@
+using PedagoraPilot.Application.Abstractions.Audit;
 using DomainRelay.Abstractions;
 using DomainRelay.Mapping.Abstractions.Services;
 using Microsoft.EntityFrameworkCore;
@@ -444,7 +445,7 @@ public sealed class GetAttendanceSheetQueryHandler(ITrainingSessionRepository se
     }
 }
 
-public sealed class SaveAttendanceCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IAttendanceSheetRepository sheets, IEnrollmentRepository enrollments, ILearnerProfileRepository learners, IPersonRepository people, ICurrentUser currentUser, IObjectMapper mapper) : IRequestHandler<SaveAttendanceCommand, AttendanceSheetDto>
+public sealed class SaveAttendanceCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IAttendanceSheetRepository sheets, IEnrollmentRepository enrollments, ILearnerProfileRepository learners, IPersonRepository people, ICurrentUser currentUser, IObjectMapper mapper, AuditChangeCapture? auditCapture = null) : IRequestHandler<SaveAttendanceCommand, AttendanceSheetDto>
 {
     public async Task<AttendanceSheetDto> Handle(SaveAttendanceCommand request, CancellationToken ct)
     {
@@ -457,6 +458,7 @@ public sealed class SaveAttendanceCommandHandler(ITrainingSessionRepository sess
         var active = await GetAttendanceSheetQueryHandler.ResolveEligibleEnrollmentIdsAsync(session, enrollments, ct);
         var allowed = active.ToHashSet();
         var sheet = await sheets.GetBySessionIdAsync(session.Id, true, ct);
+        var auditBefore = AuditChangeCapture.Attendance(sheet, request.Entries.Select(e => e.EnrollmentId).ToArray());
         if (sheet is null)
         {
             sheet = AttendanceSheet.Create(session.OrganizationId, session.Id, session.CohortId, session.PlannedMinutes, active);
@@ -482,6 +484,10 @@ public sealed class SaveAttendanceCommandHandler(ITrainingSessionRepository sess
                 update.Comment, session.StartsAtUtc, session.EndsAtUtc);
         }
 
+        var auditAfter = AuditChangeCapture.Attendance(sheet, request.Entries.Select(e => e.EnrollmentId).ToArray());
+        var pendingSubjects = auditBefore.Where(x => x.Field == "attendance.status" && x.Value == "Pending").Select(x => x.SubjectId).ToHashSet();
+        var reason = AuditCorrectionReason.Validate(request.AuditReason, auditBefore, auditAfter, "attendance.", x => pendingSubjects.Contains(x.SubjectId));
+        auditCapture?.Record(request, auditBefore, auditAfter, reason);
         sheet.MarkRecorded();
         return await GetAttendanceSheetQueryHandler.BuildAttendanceDto(sheet, enrollments, learners, people, mapper, ct);
     }

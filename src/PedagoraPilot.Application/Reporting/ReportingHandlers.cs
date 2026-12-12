@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using System.Text;
+using PedagoraPilot.Application.Abstractions.Audit;
+using PedagoraPilot.Security.Contracts;
 using DomainRelay.Abstractions;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Abstractions.Security;
@@ -267,13 +269,31 @@ public sealed class GetAttendanceTrendHandler(IReportingReadRepository reports, 
 
 public sealed class GetAuditHandler(IReportingReadRepository reports, ICurrentUser current) : IRequestHandler<GetAuditQuery, PagedAuditDto>
 {
-    public Task<PagedAuditDto> Handle(GetAuditQuery q, CancellationToken ct)
+    public async Task<PagedAuditDto> Handle(GetAuditQuery q, CancellationToken ct)
     {
+        if (!current.IsAuthenticated || !current.HasPermission(PedagoraPilotPermissionCodes.Audit.View))
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         if (q.OrganizationId.HasValue)
             TenantScope.Ensure(current, q.OrganizationId.Value);
         ReportingScope.EnsureOrganizationAggregate(current);
         var organizationId = TenantScope.Organization(current) ?? q.OrganizationId;
-        return reports.GetAuditAsync(organizationId, q.Action, q.EntityType, q.UserId, q.From, q.To, Math.Max(1, q.Page), Math.Clamp(q.PageSize, 1, 200), ct);
+        if (q.From.HasValue && q.To.HasValue && q.From.Value > q.To.Value)
+            throw new ValidationApplicationException(ErrorKeys.ReportingDateRangeInvalid);
+        var filter = AuditQueryPolicy.Normalize(q.Filter);
+        if (q.Action?.Length > 160 || q.EntityType?.Length > 160)
+            throw new ValidationApplicationException(ErrorKeys.ValidationMaxLength);
+        var exporting = q.ExportLimit.HasValue;
+        if (exporting && (!q.OrganizationId.HasValue || !current.HasPermission(PedagoraPilotPermissionCodes.Reports.Export)))
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
+        var pageSize = exporting ? Math.Clamp(q.ExportLimit!.Value, 1, 10000) : Math.Clamp(q.PageSize, 1, 200);
+        var page = exporting ? 1 : Math.Max(1, q.Page);
+        if ((long)(page - 1) * pageSize > int.MaxValue)
+            throw new ValidationApplicationException(ErrorKeys.ValidationFailed);
+        var result = await reports.GetAuditAsync(organizationId, q.Action, q.EntityType, q.UserId,
+            q.From?.ToUniversalTime(), q.To?.ToUniversalTime(), page, pageSize, ct, filter with { ExportSnapshot = exporting });
+        if (exporting && (result.Total > pageSize || result.Items.Count != result.Total))
+            throw new ValidationApplicationException(ErrorKeys.AuditExportLimit);
+        return result;
     }
 }
 

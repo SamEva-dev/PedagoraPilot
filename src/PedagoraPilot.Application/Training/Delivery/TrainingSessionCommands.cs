@@ -8,7 +8,7 @@ public sealed record CreateTrainingSessionCommand(CohortId CohortId, string Type
 public sealed record UpdateTrainingSessionCommand(TrainingSessionId Id, string Type, string Modality, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string TimeZoneId, string? TrainerAuthGateUserId, string? TrainerDisplayName, string? Location, string? Objective, string? Supports, string? Comments, string AudienceMode, IReadOnlyCollection<Guid>? ParticipantEnrollmentIds) : ICommand<TrainingSessionDto>;
 public sealed record CancelTrainingSessionCommand(TrainingSessionId Id) : ICommand<TrainingSessionDto>;
 public sealed record CompleteTrainingSessionCommand(TrainingSessionId Id) : ICommand<TrainingSessionDto>;
-public sealed record SaveAttendanceCommand(TrainingSessionId SessionId, IReadOnlyCollection<AttendanceEntryUpdateRequest> Entries) : ICommand<AttendanceSheetDto>;
+public sealed record SaveAttendanceCommand(TrainingSessionId SessionId, IReadOnlyCollection<AttendanceEntryUpdateRequest> Entries, string? AuditReason = null) : ICommand<AttendanceSheetDto>;
 public sealed class CreateTrainingSessionCommandValidator : AbstractValidator<CreateTrainingSessionCommand>
 {
     public CreateTrainingSessionCommandValidator()

@@ -1,3 +1,4 @@
+using PedagoraPilot.Application.Abstractions.Audit;
 using PedagoraPilot.Application.Abstractions.Security;
 using DomainRelay.Abstractions;
 using DomainRelay.Mapping.Abstractions.Services;
@@ -216,7 +217,7 @@ public sealed class GetLearnerCompetenciesQueryHandler(IEnrollmentRepository enr
     }
 }
 
-public sealed class EvaluateCompetencyCommandHandler(IEnrollmentRepository enrollments, ICohortRepository cohorts, IProgramOfferingRepository offerings, ICompetencyDefinitionRepository definitions, ILearnerCompetencyRecordRepository records, IObjectMapper mapper, ICurrentUser current) : IRequestHandler<EvaluateCompetencyCommand, LearnerCompetencyDto>
+public sealed class EvaluateCompetencyCommandHandler(IEnrollmentRepository enrollments, ICohortRepository cohorts, IProgramOfferingRepository offerings, ICompetencyDefinitionRepository definitions, ILearnerCompetencyRecordRepository records, IObjectMapper mapper, ICurrentUser current, AuditChangeCapture? auditCapture = null) : IRequestHandler<EvaluateCompetencyCommand, LearnerCompetencyDto>
 {
     public async Task<LearnerCompetencyDto> Handle(EvaluateCompetencyCommand r, CancellationToken ct)
     {
@@ -232,6 +233,7 @@ public sealed class EvaluateCompetencyCommandHandler(IEnrollmentRepository enrol
         if (!LearningProgressDtoFactory.TryParseLevel(r.Level, out var level))
             throw new ValidationApplicationException(ErrorKeys.CompetencyLevelInvalid);
         var record = await records.FindAsync(r.EnrollmentId, r.CompetencyDefinitionId, true, ct);
+        var auditBefore = AuditChangeCapture.Competency(record);
         if (record is null)
         {
             record = LearnerCompetencyRecord.Create(enrollment.OrganizationId, enrollment.Id, definition.Id);
@@ -239,6 +241,7 @@ public sealed class EvaluateCompetencyCommandHandler(IEnrollmentRepository enrol
         }
 
         record.Evaluate(level, r.Score, r.Comment, r.EvaluatorAuthGateUserId, r.EvaluatorDisplayName, r.EvaluatedAtUtc ?? DateTimeOffset.UtcNow);
+        auditCapture?.Record(r, auditBefore, AuditChangeCapture.Competency(record), null);
         return LearningProgressDtoFactory.Competency(record, definition, mapper);
     }
 }

@@ -22,8 +22,8 @@ public sealed record JuryAssignmentDto(Guid Id, Guid ExamSessionId, Guid AuthGat
 public sealed record CreateCertificationExamSessionRequest(Guid CohortId, Guid SchemeId, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string? Venue);
 public sealed record AssignJuryRequest(Guid AuthGateUserId, string DisplayName, string Role);
 public sealed record EvaluateEligibilityRequest(bool Eligible, IReadOnlyCollection<string>? Blockers);
-public sealed record RecordCertificationAssessmentRequest(Guid StepDefinitionId, string JuryDisplayName, string Outcome, decimal? Score, string? Comment);
-public sealed record RecordCertificationAssessmentBatchRequest(IReadOnlyCollection<RecordCertificationAssessmentRequest>? Assessments, bool Finalize);
+public sealed record RecordCertificationAssessmentRequest(Guid StepDefinitionId, string JuryDisplayName, string Outcome, decimal? Score, string? Comment, string? AuditReason = null);
+public sealed record RecordCertificationAssessmentBatchRequest(IReadOnlyCollection<RecordCertificationAssessmentRequest>? Assessments, bool Finalize, string? AuditReason = null);
 public sealed record RecordCertificationDecisionRequest(string Decision, string? Comment);
 
 public sealed record CreateCertificationSchemeRequest(Guid ReferentialVersionId, string Code, string Name);

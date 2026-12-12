@@ -118,6 +118,8 @@ public static class ErrorKeys
     public const string SessionCannotComplete = "SESSION_CANNOT_COMPLETE";
     public const string SessionCompletedLocked = "SESSION_COMPLETED_LOCKED";
     public const string SessionCancelled = "SESSION_CANCELLED";
+    public const string AuditReasonRequired = "AUDIT_REASON_REQUIRED";
+    public const string AuditReasonTooLong = "AUDIT_REASON_TOO_LONG";
     public const string AttendanceNotFound = "ATTENDANCE_NOT_FOUND";
     public const string AttendanceOrganizationRequired = "ATTENDANCE_ORGANIZATION_REQUIRED";
     public const string AttendanceSessionRequired = "ATTENDANCE_SESSION_REQUIRED";
@@ -281,6 +283,7 @@ public static class ErrorKeys
     public const string RemoteWorkRequestAlreadyDecided = "REMOTE_WORK_REQUEST_ALREADY_DECIDED";
     public const string RemoteWorkRequestLocked = "REMOTE_WORK_REQUEST_LOCKED";
     public const string ReportingDateRangeInvalid = "REPORTING_DATE_RANGE_INVALID";
+    public const string AuditExportLimit = "AUDIT_EXPORT_LIMIT";
     public const string ReportingNoData = "REPORTING_NO_DATA";
     public const string ReportingForbidden = "REPORTING_FORBIDDEN";
     public const string AuditActionRequired = "AUDIT_ACTION_REQUIRED";

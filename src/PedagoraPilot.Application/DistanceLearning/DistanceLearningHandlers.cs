@@ -1,3 +1,4 @@
+using PedagoraPilot.Application.Abstractions.Audit;
 using DomainRelay.Abstractions;
 using DomainRelay.Mapping.Abstractions.Services;
 using Microsoft.EntityFrameworkCore;
@@ -130,7 +131,7 @@ public sealed class ChangeDistanceSessionStatusCommandHandler(IDistanceLearningS
     }
 }
 
-public sealed class UpdateDistanceAttendanceCommandHandler(IDistanceLearningSessionRepository repo, IObjectMapper mapper, ICurrentUser current) : IRequestHandler<UpdateDistanceAttendanceCommand, DistanceLearningSessionDto>
+public sealed class UpdateDistanceAttendanceCommandHandler(IDistanceLearningSessionRepository repo, IObjectMapper mapper, ICurrentUser current, AuditChangeCapture? auditCapture = null) : IRequestHandler<UpdateDistanceAttendanceCommand, DistanceLearningSessionDto>
 {
     public async Task<DistanceLearningSessionDto> Handle(UpdateDistanceAttendanceCommand r, CancellationToken ct)
     {
@@ -139,7 +140,9 @@ public sealed class UpdateDistanceAttendanceCommandHandler(IDistanceLearningSess
         ContextualScope.EnsureCanManageCohort(current, x.SiteId, x.ProgramId, x.CohortId.Value);
         if (!Enum.TryParse<DistanceAttendanceStatus>(r.Attendance, true, out var status))
             throw new ValidationApplicationException(ErrorKeys.DistanceAttendanceInvalid);
+        var auditBefore = AuditChangeCapture.Distance(x.Participants.SingleOrDefault(a => a.Id == r.ParticipantId));
         x.RecordParticipantAttendance(r.ParticipantId, status, r.ConnectedAtUtc, r.DisconnectedAtUtc, r.ConnectedMinutes, r.ParticipationPercent, r.CompletedActivities, r.ActivityCount);
+        auditCapture?.Record(r, auditBefore, AuditChangeCapture.Distance(x.Participants.SingleOrDefault(a => a.Id == r.ParticipantId)), null);
         return DlMap.Session(x, mapper);
     }
 }

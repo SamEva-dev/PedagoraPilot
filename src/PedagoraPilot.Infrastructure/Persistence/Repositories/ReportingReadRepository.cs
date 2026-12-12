@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PedagoraPilot.Application.Abstractions.Audit;
 using Microsoft.EntityFrameworkCore;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Contracts.Reporting;
@@ -944,9 +945,37 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
 
     public async Task<PagedAuditDto> GetAuditAsync(
         Guid? organizationId, string? action, string? entityType, Guid? userId,
-        DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize, CancellationToken ct = default)
+        DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize, CancellationToken ct = default,
+        AuditFilterDto? filter = null)
     {
-        var query = db.AuditEntries.AsNoTracking().AsQueryable();
+        filter = AuditQueryPolicy.Normalize(filter);
+        // A single repeatable-read snapshot covers count, rows and legacy author lookup.
+        if (filter.ExportSnapshot && db.Database.CurrentTransaction is not null)
+            throw new InvalidOperationException("Audit export requires its own read snapshot.");
+        await using var snapshot = filter.ExportSnapshot
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct) : null;
+        // JSONB labels are selected explicitly; no search over arbitrary metadata, reasons or snapshots.
+        // FromSqlInterpolated parameterizes the pattern and EF composes tenant/permission-scoped filters.
+        var source = db.AuditEntries.AsNoTracking();
+        if (filter.Search is { } search)
+        {
+            var pattern = AuditQueryPolicy.LiteralPattern(search);
+            source = db.AuditEntries.FromSqlInterpolated($$"""
+                SELECT a.* FROM audit.audit_entries AS a
+                WHERE a."Action" ILIKE {{pattern}} ESCAPE '!'
+                   OR a."EntityType" ILIKE {{pattern}} ESCAPE '!'
+                   OR a."EntityId" ILIKE {{pattern}} ESCAPE '!'
+                   OR a."UserDisplayName" ILIKE {{pattern}} ESCAPE '!'
+                   OR (a."MetadataJson" @> '{"Version":1}'::jsonb
+                       AND a."MetadataJson" ->> 'EntityLabel' ILIKE {{pattern}} ESCAPE '!')
+                   OR ((a."UserDisplayName" IS NULL OR btrim(a."UserDisplayName") = ''
+                        OR lower(a."UserDisplayName") = a."UserId"::text)
+                       AND EXISTS (SELECT 1 FROM organization.organization_members AS m
+                         WHERE m."OrganizationId" = a."OrganizationId" AND m."AuthGateUserId" = a."UserId"
+                           AND concat_ws(' ', m."FirstName", m."LastName") ILIKE {{pattern}} ESCAPE '!'))
+                """).AsNoTracking();
+        }
+        var query = source.AsQueryable();
         if (organizationId.HasValue)
             query = query.Where(x => x.OrganizationId == organizationId);
         if (!string.IsNullOrWhiteSpace(action))
@@ -960,17 +989,74 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
         if (to.HasValue)
             query = query.Where(x => x.OccurredAtUtc <= to);
 
+        if (filter.EntityId is { } entityId)
+            query = query.Where(x => x.EntityId == entityId);
+        if (filter.Category is { } category)
+        {
+            var actions = AuditBusinessEvent.ActionsForCategory(category);
+            query = category == "other" ? query.Where(x => !actions.Contains(x.Action))
+                : query.Where(x => actions.Contains(x.Action));
+        }
+        if (filter.ChangesOnly)
+            query = query.Where(x => x.MetadataJson != null && x.BeforeJson != null && x.AfterJson != null
+                && EF.Functions.JsonContains(x.MetadataJson, "{\"Version\":1,\"HasStructuredChanges\":true}"));
+
         var total = await query.LongCountAsync(ct);
-        var items = await query.OrderByDescending(x => x.OccurredAtUtc)
+        if (filter.ExportSnapshot && total > pageSize)
+            return new(Array.Empty<AuditEntryDto>(), page, pageSize, total);
+        var rows = await query.OrderByDescending(x => x.OccurredAtUtc).ThenByDescending(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(x => new AuditEntryDto(
-                x.Id.Value, x.OrganizationId, x.UserId, x.UserDisplayName,
-                x.Action, x.EntityType, x.EntityId, x.Route, x.CorrelationId,
-                x.TraceId, x.IpAddress, x.OccurredAtUtc))
+            .Select(x => new { x.Id, x.OrganizationId, x.UserId, x.UserDisplayName, x.Action,
+                x.EntityType, x.EntityId, x.Route, x.CorrelationId, x.TraceId, x.IpAddress,
+                x.OccurredAtUtc, x.MetadataJson, x.BeforeJson, x.AfterJson })
             .ToListAsync(ct);
 
-        return new(items, page, pageSize, total);
+        // Resolve legacy missing names only within the exact tenant/user pair, in batches.
+        var missing = rows.Where(x => AuditBusinessEvent.MissingName(x.UserDisplayName)
+            && x.OrganizationId.HasValue && x.UserId.HasValue).ToArray();
+        var names = new Dictionary<(Guid, Guid), string>();
+        foreach (var group in missing.GroupBy(x => x.OrganizationId!.Value))
+        {
+            var org = group.Key;
+            var users = group.Select(x => x.UserId!.Value).Distinct().ToArray();
+            var members = await db.OrganizationMembers.AsNoTracking()
+                .Where(x => x.OrganizationId == org && users.Contains(x.AuthGateUserId))
+                .Select(x => new { x.AuthGateUserId, x.FirstName, x.LastName }).ToListAsync(ct);
+            foreach (var member in members)
+                names.TryAdd((org, member.AuthGateUserId), $"{member.FirstName} {member.LastName}".Trim());
+        }
+        var items = rows.Select(x =>
+        {
+            var metadata = AuditBusinessEvent.Decode(x.MetadataJson);
+            var name = AuditBusinessEvent.MissingName(x.UserDisplayName) ? null : x.UserDisplayName;
+            var resolved = false;
+            if (name is null && x.OrganizationId is Guid org && x.UserId is Guid user
+                && names.TryGetValue((org, user), out var candidate) && !AuditBusinessEvent.MissingName(candidate))
+            {
+                name = candidate;
+                resolved = true;
+            }
+            return new AuditEntryDto(x.Id.Value, x.OrganizationId, x.UserId, name,
+                x.Action, x.EntityType, x.EntityId, x.Route, x.CorrelationId,
+                x.TraceId, x.IpAddress, x.OccurredAtUtc)
+            {
+                Category = AuditBusinessEvent.Category(x.Action),
+                ActionKey = AuditBusinessEvent.ActionKey(x.Action),
+                EntityLabel = metadata?.EntityLabel,
+                Changes = metadata?.HasStructuredChanges == true ? AuditChangeCapture.Decode(x.BeforeJson, x.AfterJson).Select(c => c with { SubjectLabel = metadata?.SubjectLabels?.GetValueOrDefault(c.SubjectId) }).ToArray() : Array.Empty<AuditFieldChange>(),
+                Reason = metadata?.Reason,
+                ActorRoles = metadata?.ActorRoles ?? Array.Empty<string>(),
+                ActorNameResolvedFromDirectory = resolved
+            };
+        }).ToArray();
+
+        var organizationName = filter.ExportSnapshot && organizationId.HasValue
+            ? await db.Organizations.AsNoTracking().Where(x => x.Id == organizationId.Value)
+                .Select(x => x.LegalName).SingleOrDefaultAsync(ct)
+            : null;
+        if (snapshot is not null) await snapshot.CommitAsync(ct);
+        return new(items, page, pageSize, total) { OrganizationName = organizationName };
     }
 
     public async Task<IReadOnlyCollection<CohortExportRowDto>> GetCohortExportRowsAsync(

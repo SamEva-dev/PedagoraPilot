@@ -5,4 +5,4 @@ public sealed record UpdateTrainingSessionRequest(string Type, string Modality, 
 public sealed record AttendanceEntryDto(Guid EnrollmentId, Guid LearnerProfileId, Guid PersonId, string FirstName, string LastName, string DisplayName, string Status, DateTimeOffset? ArrivalAtUtc, DateTimeOffset? DepartureAtUtc, int ExpectedMinutes, int PresentMinutes, int MissedMinutes, int CatchupMinutes, bool AddToCatchup, string? Comment);
 public sealed record AttendanceSheetDto(Guid Id, Guid SessionId, Guid CohortId, int ExpectedMinutes, int PresentCount, int LateCount, int AbsentCount, int ExcusedCount, int TotalMissedMinutes, IReadOnlyCollection<AttendanceEntryDto> Entries);
 public sealed record AttendanceEntryUpdateRequest(Guid EnrollmentId, string Status, DateTimeOffset? ArrivalAtUtc, DateTimeOffset? DepartureAtUtc, int? PresentMinutes, bool AddToCatchup, string? Comment);
-public sealed record SaveAttendanceRequest(IReadOnlyCollection<AttendanceEntryUpdateRequest> Entries);
+public sealed record SaveAttendanceRequest(IReadOnlyCollection<AttendanceEntryUpdateRequest> Entries, string? AuditReason = null);

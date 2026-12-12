@@ -197,6 +197,8 @@ public static class DependencyInjection
         services.AddScoped<IAsyncLearningModuleRepository, AsyncLearningModuleRepository>();
         services.AddScoped<IRemoteWorkRequestRepository, RemoteWorkRequestRepository>();
         services.AddScoped<IAuditEntryRepository, AuditEntryRepository>();
+        services.AddScoped<PedagoraPilot.Infrastructure.Reporting.AuditRetentionRepository>();
+        services.AddHostedService<PedagoraPilot.Infrastructure.Reporting.AuditRetentionWorker>();
         services.AddScoped<IReportingReadRepository, ReportingReadRepository>();
         services.Configure<ObjectStorageOptions>(configuration.GetSection(ObjectStorageOptions.SectionName));
         services.Configure<S3StorageOptions>(configuration.GetSection("Storage:S3"));

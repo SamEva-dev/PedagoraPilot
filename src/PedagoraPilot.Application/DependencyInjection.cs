@@ -48,6 +48,7 @@ public static class DependencyInjection
 
         services.AddDomainRelayValidation();
         services.AddDomainRelayDiagnostics();
+        services.AddScoped<Abstractions.Audit.AuditChangeCapture>();
         services.AddScoped<ITransactionCompensation, TransactionCompensation>();
         services.AddScoped<DocumentContextualAccess>();
         services.AddScoped<WorkplaceContextualAccess>();

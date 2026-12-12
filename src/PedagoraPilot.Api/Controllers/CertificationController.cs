@@ -83,11 +83,11 @@ public sealed class CertificationController(IMediator mediator) : ControllerBase
     public Task<CertificationCandidateDto> Eligibility(Guid id, EvaluateEligibilityRequest r, CancellationToken ct) => mediator.Send(new EvaluateCertificationEligibilityCommand(new CertificationCandidateId(id), r.Eligible, r.Blockers ?? []), ct);
     [HttpPost("candidates/{id:guid}/assessments")]
     [HasPermission(PedagoraPilotPermissionCodes.Jury.Evaluate)]
-    public Task<CertificationCandidateDto> Assessment(Guid id, RecordCertificationAssessmentRequest r, CancellationToken ct) => mediator.Send(new RecordCertificationAssessmentCommand(new CertificationCandidateId(id), new CertificationStepDefinitionId(r.StepDefinitionId), r.JuryDisplayName, r.Outcome, r.Score, r.Comment), ct);
+    public Task<CertificationCandidateDto> Assessment(Guid id, RecordCertificationAssessmentRequest r, CancellationToken ct) => mediator.Send(new RecordCertificationAssessmentCommand(new CertificationCandidateId(id), new CertificationStepDefinitionId(r.StepDefinitionId), r.JuryDisplayName, r.Outcome, r.Score, r.Comment, r.AuditReason), ct);
     [HttpPut("candidates/{id:guid}/assessments/batch")]
     [HasPermission(PedagoraPilotPermissionCodes.Jury.Evaluate)]
     public Task<CertificationCandidateDto> AssessmentBatch(Guid id, RecordCertificationAssessmentBatchRequest r, CancellationToken ct) =>
-        mediator.Send(new RecordCertificationAssessmentBatchCommand(new CertificationCandidateId(id), r.Assessments, r.Finalize), ct);
+        mediator.Send(new RecordCertificationAssessmentBatchCommand(new CertificationCandidateId(id), r.Assessments, r.Finalize, r.AuditReason), ct);
     [HttpPut("candidates/{id:guid}/decision")]
     [HasPermission(PedagoraPilotPermissionCodes.Results.Manage)]
     public Task<CertificationCandidateDto> Decision(Guid id, RecordCertificationDecisionRequest r, CancellationToken ct) => mediator.Send(new RecordCertificationDecisionCommand(new CertificationCandidateId(id), r.Decision, r.Comment), ct);
