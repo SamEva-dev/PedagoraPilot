@@ -10,7 +10,7 @@ public sealed class Organization : AggregateRoot, IAuditableEntity
     {
     }
 
-    private Organization(Guid id, Guid ownerUserId, OrganizationCode code, string legalName, string countryCode, string ownerEmail, string? ownerPhone) : base(id)
+    private Organization(Guid id, Guid ownerUserId, OrganizationCode code, string legalName, string countryCode, string ownerEmail, string? ownerPhone, string? managerName) : base(id)
     {
         OwnerUserId = ownerUserId;
         Code = code;
@@ -19,6 +19,7 @@ public sealed class Organization : AggregateRoot, IAuditableEntity
         CountryCode = countryCode;
         OwnerEmail = ownerEmail;
         OwnerPhone = ownerPhone;
+        ManagerName = NormalizeInitialManagerName(managerName);
         PrimaryColor = "#1456A0";
         SecondaryColor = "#F59E0B";
         LogoLabel = legalName;
@@ -129,13 +130,13 @@ public sealed class Organization : AggregateRoot, IAuditableEntity
 
     public bool IsLoginAllowed => Status is OrganizationStatus.Draft or OrganizationStatus.Active or OrganizationStatus.Restricted;
 
-    public static Organization Provision(Guid ownerUserId, string code, string legalName, string? countryCode, string ownerEmail, string? ownerPhone)
+    public static Organization Provision(Guid ownerUserId, string code, string legalName, string? countryCode, string ownerEmail, string? ownerPhone, string? managerName = null)
     {
         if (ownerUserId == Guid.Empty)
             throw new DomainException("ORGANIZATION_OWNER_REQUIRED");
         ArgumentException.ThrowIfNullOrWhiteSpace(legalName);
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerEmail);
-        return new Organization(Guid.NewGuid(), ownerUserId, OrganizationCode.Create(code), legalName.Trim(), NormalizeCountry(countryCode), ownerEmail.Trim().ToLowerInvariant(), string.IsNullOrWhiteSpace(ownerPhone) ? null : ownerPhone.Trim());
+        return new Organization(Guid.NewGuid(), ownerUserId, OrganizationCode.Create(code), legalName.Trim(), NormalizeCountry(countryCode), ownerEmail.Trim().ToLowerInvariant(), string.IsNullOrWhiteSpace(ownerPhone) ? null : ownerPhone.Trim(), managerName);
     }
 
     /// <summary>Finalizes ownership only after the application has reconciled IAM and membership roles.
@@ -371,6 +372,15 @@ public sealed class Organization : AggregateRoot, IAuditableEntity
             sum += digit;
         }
         return sum % 10 == 0;
+    }
+
+    // Respect the existing 160-character persistence limit without breaking registration.
+    private static string NormalizeInitialManagerName(string? value)
+    {
+        var name = NormalizeText(value);
+        if (name.Length <= 160) return name;
+        var length = char.IsHighSurrogate(name[159]) ? 159 : 160;
+        return name[..length].TrimEnd();
     }
 
     private static string NormalizeText(string? value) => string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim();

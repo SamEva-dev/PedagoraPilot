@@ -13,7 +13,7 @@ public sealed record OidcRegistrationPolicy(string NextStep, bool RegistrationAl
     public bool CanCreatePersonal => CanCreate || NextStep == "Bootstrap" && RequiresOrganization && PersonalRegistrationAllowed;
     public bool CanResume => RequiresOrganization && (CanCreate || NextStep == "Bootstrap");
 }
-public sealed record OidcVerifiedIdentity(Guid Subject, string Email, string DisplayName);
+public sealed record OidcVerifiedIdentity(Guid Subject, string Email, string DisplayName, string? Phone = null);
 public sealed class OidcRegistrationAuthorityException(int status, string? code = null) : Exception("AuthGate registration authority rejected the operation.")
 {
     public int Status { get; } = status;
@@ -61,7 +61,10 @@ public sealed class OidcRegistrationAuthority(IConfiguration configuration, IHtt
             var name = root.GetProperty("displayName").GetString()?.Trim();
             if (string.IsNullOrWhiteSpace(email) || email.Length > 200 || string.IsNullOrWhiteSpace(name) || name.Length > 512)
                 throw new OidcRegistrationAuthorityException(409);
-            return new(subject, email, name);
+            var phone = root.TryGetProperty("phoneNumber", out var phoneProperty) && phoneProperty.ValueKind == JsonValueKind.String
+                ? phoneProperty.GetString()?.Trim() : null;
+            if (phone is { Length: > 40 } || string.IsNullOrWhiteSpace(phone)) phone = null;
+            return new(subject, email, name, phone);
         }
         catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException or FormatException) { throw Unavailable(); }
     }

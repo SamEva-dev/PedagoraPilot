@@ -30,7 +30,14 @@ public sealed class ProvisionOrganizationCommandHandler : IRequestHandler<Provis
             return _mapper.Map<Organization, ProvisionOrganizationResponse>(existing);
         }
         var code = await GenerateUniqueCodeAsync(cancellationToken);
-        var organization = Organization.Provision(request.ExternalUserId, code, request.LegalName, request.CountryCode, request.Email, request.Phone);
+        // Both entry points provide server-verified owner identity. The direct OIDC
+        // flow has a full display name, rather than distinct first and last names.
+        var managerName = string.IsNullOrWhiteSpace(request.VerifiedOwnerDisplayName)
+            ? string.Join(" ", new[] { request.FirstName, request.LastName }
+                .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()))
+            : request.VerifiedOwnerDisplayName.Trim();
+        var organization = Organization.Provision(request.ExternalUserId, code, request.LegalName,
+            request.CountryCode, request.Email, request.Phone, managerName);
         await _organizations.AddAsync(organization, cancellationToken);
         // Only the trusted AuthGate provisioning entry point opts in. The direct
         // OIDC registration flow must still verify remote owner entitlement before

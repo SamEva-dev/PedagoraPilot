@@ -46,6 +46,8 @@ public sealed class ProvisionOrganizationBusinessIdempotencyTests
         repository.AddCalls.Should().Be(0);
         members.AddCalls.Should().Be(0);
         members.SyncCalls.Should().Be(0);
+        existing.ManagerName.Should().BeEmpty(); // retries do not repair or overwrite existing data
+        existing.OwnerEmail.Should().Be("owner@example.com");
     }
 
     [Theory]
@@ -61,6 +63,11 @@ public sealed class ProvisionOrganizationBusinessIdempotencyTests
             "Owner", "Example", "owner@example.com", null, InitializeOwnerProjection: initializeOwner), CancellationToken.None);
         repository.AddCalls.Should().Be(1);
         result.OrganizationId.Should().Be(repository.Created!.Id);
+        repository.Created.ManagerName.Should().Be("Owner Example");
+        repository.Created.OwnerEmail.Should().Be("owner@example.com");
+        repository.Created.ShortName.Should().Be("New center");
+        repository.Created.CountryCode.Should().Be("FR");
+        repository.Created.Address.Should().BeEmpty();
         members.AddCalls.Should().Be(initializeOwner ? 1 : 0);
         members.SyncCalls.Should().Be(initializeOwner ? 1 : 0);
         if (initializeOwner)
@@ -71,6 +78,28 @@ public sealed class ProvisionOrganizationBusinessIdempotencyTests
             members.Roles.Should().Equal(PedagoraPilotRoleCodes.OrganizationAdministrator);
             members.ProfileActive.Should().BeTrue();
         }
+    }
+
+    [Fact]
+    public async Task Verified_oidc_display_name_is_not_duplicated_and_phone_is_retained()
+    {
+        var repository = new FakeOrganizationRepository(null);
+        var handler = new ProvisionOrganizationCommandHandler(repository, new FakeMapper(), new FakeMemberRepository());
+        await handler.Handle(new ProvisionOrganizationCommand(Guid.NewGuid(), "Center", "BE",
+            "Marie Dupont", "Marie Dupont", "MARIE@example.com", "+32400000000", RequireNew: true,
+            VerifiedOwnerDisplayName: "Marie Dupont"), CancellationToken.None);
+        repository.Created!.ManagerName.Should().Be("Marie Dupont");
+        repository.Created.OwnerEmail.Should().Be("marie@example.com");
+        repository.Created.OwnerPhone.Should().Be("+32400000000");
+        repository.Created.CountryCode.Should().Be("BE");
+    }
+
+    [Fact]
+    public void Provisioning_manager_name_respects_database_limit()
+    {
+        var org = Organization.Provision(Guid.NewGuid(), "PP-LONG", "Center", "FR", "owner@example.com", null,
+            new string('A', 159) + "😀");
+        org.ManagerName.Should().Be(new string('A', 159));
     }
 
     private sealed class FakeMemberRepository : IOrganizationMemberRepository

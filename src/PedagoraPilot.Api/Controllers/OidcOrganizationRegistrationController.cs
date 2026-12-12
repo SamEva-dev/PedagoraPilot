@@ -103,7 +103,8 @@ public sealed class OidcOrganizationRegistrationController(
             // The existing command commits its own unit of work and the owner has a unique DB index.
             var created = local.Organization is null;
             var orgId = local.Organization?.Id ?? (await mediator.Send(new ProvisionOrganizationCommand(
-                subject, name, null, display, display, identity.Email, null, RequireNew: true), ct)).OrganizationId;
+                subject, name, null, display, display, identity.Email, identity.Phone, RequireNew: true,
+                VerifiedOwnerDisplayName: identity.DisplayName), ct)).OrganizationId;
             var current = await organizations.GetByOwnerUserIdAsync(subject, false, ct);
             if (current?.Id != orgId || current.Status is not (OrganizationStatus.Active or OrganizationStatus.Draft) ||
                 await members.GetByAuthGateUserAsync(orgId, subject, false, ct) is not null)
