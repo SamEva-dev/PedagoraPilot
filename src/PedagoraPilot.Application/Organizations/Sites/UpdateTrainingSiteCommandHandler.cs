@@ -1,3 +1,4 @@
+using PedagoraPilot.Application.Organizations.Administration;
 using DomainRelay.Abstractions;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Abstractions.Security;
@@ -20,6 +21,7 @@ public sealed class UpdateTrainingSiteCommandHandler(ITrainingSiteRepository sit
         var organization = await organizations.GetByIdAsync(request.OrganizationId, false, ct)
             ?? throw new NotFoundApplicationException(ErrorKeys.OrganizationNotFound);
 
+        OrganizationContactValidation.Validate(organization.CountryCode, request.PostalCode, null, request.Email, request.Phone, null, null);
         if (!site.Code.Value.Equals(request.Code, StringComparison.OrdinalIgnoreCase)
             && await sites.CodeExistsAsync(request.OrganizationId, request.Code, ct))
             throw new ConflictApplicationException(ErrorKeys.SiteCodeAlreadyExists);

@@ -1,3 +1,4 @@
+using PedagoraPilot.Application.Organizations.Administration;
 using PedagoraPilot.Application.Abstractions.Security;
 using DomainRelay.Abstractions;
 using PedagoraPilot.Application.Abstractions.Persistence;
@@ -28,6 +29,7 @@ public sealed class CreateTrainingSiteCommandHandler : IRequestHandler<CreateTra
             throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         var org = await _orgs.GetByIdAsync(r.OrganizationId, false, ct)
             ?? throw new NotFoundApplicationException(ErrorKeys.OrganizationNotFound);
+        OrganizationContactValidation.Validate(org.CountryCode, r.PostalCode, null, r.Email, r.Phone, null, null);
         if (await _sites.CodeExistsAsync(r.OrganizationId, r.Code, ct))
             throw new ConflictApplicationException(ErrorKeys.SiteCodeAlreadyExists);
 

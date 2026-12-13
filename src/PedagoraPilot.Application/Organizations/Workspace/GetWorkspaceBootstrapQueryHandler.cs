@@ -160,7 +160,7 @@ public sealed class GetWorkspaceBootstrapQueryHandler(
                 x.City ?? string.Empty,
                 x.Status == Domain.Organizations.OrganizationStatus.Active,
                 x.PrimaryColor ?? string.Empty,
-                x.SecondaryColor ?? string.Empty))
+                x.SecondaryColor ?? string.Empty, x.CountryCode))
             .ToArray();
 
         var siteDtos = ss.Select(x =>
