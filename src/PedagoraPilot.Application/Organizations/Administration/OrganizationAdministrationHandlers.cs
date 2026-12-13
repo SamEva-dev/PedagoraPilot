@@ -90,7 +90,7 @@ public sealed class UpdateOrganizationAdministrationCommandHandler(
         if (r.ExpectedVersion is null || r.ExpectedVersion.Value != organization.Version)
             throw new ConflictApplicationException(ErrorKeys.ConcurrencyConflict);
         OrganizationOnboardingPolicy.ValidateProfileUpdate(organization, r, onboardingOptions);
-        OrganizationContactValidation.Validate(r.Country, r.PostalCode, r.Website);
+        OrganizationContactValidation.Validate(r.Country, r.PostalCode, r.Website, r.Email, r.Phone, r.Siret, r.TrainingDeclarationNumber);
         organization.UpdateAdministration(
             r.LegalName, r.ShortName, r.Siret, r.TrainingDeclarationNumber, r.Address, r.PostalCode,
             r.City, r.Country, r.Email, r.Phone, r.Website, r.ManagerName,

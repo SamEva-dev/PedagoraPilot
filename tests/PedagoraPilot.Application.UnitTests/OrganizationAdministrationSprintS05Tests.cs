@@ -134,6 +134,33 @@ public sealed class OrganizationAdministrationSprintS05Tests
         OrganizationOnboardingPolicy.Evaluate(org, options).Ready.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("country", "ZZ", "ORGANIZATION_COUNTRY_CODE_INVALID")]
+    [InlineData("country", "FRA", "ORGANIZATION_COUNTRY_CODE_INVALID")]
+    [InlineData("country", "123", "ORGANIZATION_COUNTRY_CODE_INVALID")]
+    [InlineData("email", "contactazur", "ORGANIZATION_EMAIL_INVALID")]
+    [InlineData("email", "contact@", "ORGANIZATION_EMAIL_INVALID")]
+    [InlineData("phone", "abcdefghij", "ORGANIZATION_PHONE_INVALID")]
+    [InlineData("phone", "123", "ORGANIZATION_PHONE_INVALID")]
+    [InlineData("siret", "123456", "ORGANIZATION_SIRET_INVALID")]
+    [InlineData("nda", "ABC", "ORGANIZATION_NDA_INVALID")]
+    public async Task Invalid_profile_formats_are_rejected_without_mutation(string field, string value, string error)
+    {
+        var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
+        var handler = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id), new OrganizationOnboardingOptions());
+        var before = org.Version;
+        var draft = Request(before);
+        draft = field switch
+        {
+            "country" => draft with { Country = value }, "email" => draft with { Email = value },
+            "phone" => draft with { Phone = value }, "siret" => draft with { Siret = value },
+            _ => draft with { TrainingDeclarationNumber = value }
+        };
+        var action = () => handler.Handle(new UpdateOrganizationAdministrationCommand(org.Id, draft), CancellationToken.None);
+        (await action.Should().ThrowAsync<ValidationApplicationException>()).Which.ErrorKey.Should().Be(error);
+        org.Version.Should().Be(before);
+    }
+
     private static UpdateOrganizationAdministrationRequest Request(uint? expectedVersion) => new(
         "Centre S05", "S05", "", "", "", "", "", "FR", "owner@domain.test", "", "", "",
         "#1456A0", "#F59E0B", "", "Centre", false, true, ["planning"],
