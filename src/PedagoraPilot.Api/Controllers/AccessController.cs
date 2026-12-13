@@ -230,6 +230,14 @@ public sealed class AccessController(
     {
         if (!current.OrganizationId.HasValue || current.OrganizationId.Value == Guid.Empty) return Forbid();
         var rows = await members.GetTrainerDirectoryAsync(current.OrganizationId.Value, ct);
+        if (EffectiveProductGrantPolicy.IsSiteDirectionOnly(current.Roles))
+        {
+            var scoped = await businessAssignments.ListForOrganizationAsync(current.OrganizationId.Value, ct);
+            var allowed = scoped.Where(x => x.Value.Any(a => a.Active && a.UserId == x.Key &&
+                a.OrganizationId == current.OrganizationId.Value && a.Role == "trainer" && current.CanViewSite(a.SiteId)))
+                .Select(x => x.Key).ToHashSet();
+            rows = rows.Where(x => allowed.Contains(x.AuthGateUserId)).ToArray();
+        }
         return Ok(rows.Select(x => new
         {
             id = x.AuthGateUserId.ToString("D"), email = x.Email, firstName = x.FirstName, lastName = x.LastName,

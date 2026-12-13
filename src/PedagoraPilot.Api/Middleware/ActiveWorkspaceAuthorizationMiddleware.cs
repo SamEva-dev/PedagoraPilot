@@ -133,7 +133,7 @@ public sealed class ActiveWorkspaceAuthorizationMiddleware(RequestDelegate next)
             }
             if (string.Equals(path.Value, "/api/v1/me/workspace", StringComparison.OrdinalIgnoreCase))
                 logger.LogInformation("WORKSPACE_SCOPES Mode=Standard LocalPolicy={LocalPolicy} RemoteCount={RemoteCount} EffectiveCount={EffectiveCount} TraceId={TraceId}",
-                    BusinessCohortScopeResolver.Applies(roles), authority.ContextualScopes.Length, scopes.Length, context.TraceIdentifier);
+                    BusinessCohortScopeResolver.UsesLocalScope(roles), authority.ContextualScopes.Length, scopes.Length, context.TraceIdentifier);
             var claims = new List<Claim>
             {
                 new("sub", userId.ToString("D")), new("org_id", orgId.ToString("D")),

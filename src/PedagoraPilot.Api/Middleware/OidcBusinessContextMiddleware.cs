@@ -136,7 +136,7 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
         }
         if (string.Equals(context.Request.Path.Value, "/api/v1/me/workspace", StringComparison.OrdinalIgnoreCase))
             logger.LogInformation("WORKSPACE_SCOPES Mode=OIDC LocalPolicy={LocalPolicy} RemoteCount={RemoteCount} EffectiveCount={EffectiveCount} TraceId={TraceId}",
-                BusinessCohortScopeResolver.Applies(roles), authority.ContextualScopes.Length, scopes.Length, context.TraceIdentifier);
+                BusinessCohortScopeResolver.UsesLocalScope(roles), authority.ContextualScopes.Length, scopes.Length, context.TraceIdentifier);
 
         // Only product roles re-read from the tenant DB; never copy token roles.
         // Preserve the student/trainer restrictions of the business handlers.
@@ -150,7 +150,8 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
         };
         claims.AddRange(grants.Select(p => new Claim("permissions", p)));
         claims.AddRange(scopes.Select(p => new Claim("permissions", p)));
-        if (BusinessCohortScopeResolver.Applies(roles) || EffectiveProductGrantPolicy.IsReadOnlyOnly(roles))
+        if (BusinessCohortScopeResolver.Applies(roles) || EffectiveProductGrantPolicy.IsReadOnlyOnly(roles) ||
+            EffectiveProductGrantPolicy.IsSiteDirectionOnly(roles))
             claims.AddRange(roles.Select(r => new Claim("roles", r)));
         // Preserve only the verified token identifier for the shared hub lease binding.
         // It carries no business permission and must never be taken from query parameters.
@@ -159,7 +160,7 @@ public sealed class OidcBusinessContextMiddleware(RequestDelegate next)
             claims.Add(new Claim("jti", tokenId.Value));
         context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "AuthGateOidcBusiness", "sub", "role"));
         // /me must expose the same verified product roles as OIDC bootstrap,
-        // including directors/owners whose roles were deliberately omitted from
+        // including organization directors/owners whose roles were deliberately omitted from
         // the handler principal. This request-local projection is UI data only.
         context.Items[typeof(VerifiedWorkspaceUiRoles)] = new VerifiedWorkspaceUiRoles(subject, organizationId, roles.ToArray());
         await next(context);

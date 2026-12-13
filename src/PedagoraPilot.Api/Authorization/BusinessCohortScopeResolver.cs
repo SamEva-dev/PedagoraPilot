@@ -20,12 +20,36 @@ public sealed class BusinessCohortScopeResolver(BusinessCohortScopeReader reader
                 string.Equals(r, PedagoraPilotRoleCodes.PedagogicalManager, StringComparison.OrdinalIgnoreCase)));
     }
 
+    public static bool UsesLocalScope(IReadOnlyCollection<string> roles) =>
+        Applies(roles) || EffectiveProductGrantPolicy.HasSiteDirection(roles);
+
+    /// <summary>Only a persisted responsibility can grant a site scope. Existing nonempty
+    /// IAM scopes remain an upper bound; a narrower program/cohort scope cannot grant a site.</summary>
+    public static string[] ProjectManagedSites(IEnumerable<Guid> managedSiteIds,
+        IReadOnlyCollection<string> authorityScopes)
+    {
+        var remote = HttpCurrentUser.ParseContextualScopes(authorityScopes);
+        return managedSiteIds.Where(id => id != Guid.Empty && (authorityScopes.Count == 0 ||
+                remote.Any(scope => scope.Level == ContextualScopeLevel.Organization ||
+                    (scope.Level == ContextualScopeLevel.Site && scope.SiteId == id))))
+            .Select(id => $"pedagora.scope.site:{id:D}")
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
     public async Task<string[]> ResolveAsync(Guid organizationId, Guid subject,
         IReadOnlyCollection<string> verifiedRoles, IReadOnlyCollection<string> authorityScopes,
         bool hasEffectiveActionGrant, CancellationToken ct)
     {
-        // Other roles (including jury/exam, owner and site direction) retain the
-        // current AuthGate scope policy. Do not silently reinterpret mixed roles.
+        // SiteDirection is an exclusive product role. Do not broaden an incompatible
+        // historical role combination or resurrect an old site after reassignment.
+        if (EffectiveProductGrantPolicy.HasSiteDirection(verifiedRoles))
+        {
+            if (!EffectiveProductGrantPolicy.IsSiteDirectionOnly(verifiedRoles) || !hasEffectiveActionGrant ||
+                organizationId == Guid.Empty || subject == Guid.Empty) return [];
+            var managed = await reader.ReadManagedSiteIdsAsync(organizationId, subject, ct);
+            return ProjectManagedSites(managed, authorityScopes);
+        }
+        // Other roles (including jury/exam and owner) retain the existing AuthGate scope policy.
         if (!Applies(verifiedRoles)) return authorityScopes.ToArray();
         if (!hasEffectiveActionGrant || organizationId == Guid.Empty || subject == Guid.Empty) return [];
 

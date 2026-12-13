@@ -21,6 +21,25 @@ public sealed class BusinessCohortScopeReader(
     ITrainingProgramRepository programs,
     ICohortViewerAssignmentRepository viewerAssignments)
 {
+    /// <summary>Active site responsibilities are independent of cohort assignments.
+    /// A site director may manage several sites, but never inherits the whole tenant.</summary>
+    public async Task<Guid[]> ReadManagedSiteIdsAsync(Guid organizationId, Guid subject, CancellationToken ct)
+    {
+        if (organizationId == Guid.Empty || subject == Guid.Empty) return [];
+        var member = await members.GetByAuthGateUserAsync(organizationId, subject, false, ct);
+        if (member is null || !member.IsActive || member.OrganizationId != organizationId ||
+            member.AuthGateUserId != subject || member.PendingRoleChangeTo is not null ||
+            member.AccessLifecycleState is not (null or "Active")) return [];
+        var roles = (await members.GetRoleCodesAsync(organizationId, subject, ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (roles.Count != 1 || !roles.Contains(PedagoraPilotRoleCodes.SiteDirection)) return [];
+
+        return await sites.Query(false)
+            .Where(x => x.OrganizationId == organizationId && x.ManagerAuthGateUserId == subject &&
+                (x.Status == TrainingSiteStatus.Active || x.Status == TrainingSiteStatus.Attention))
+            .Select(x => x.Id).Distinct().ToArrayAsync(ct);
+    }
+
     public async Task<ContextualScopeAssignment[]> ReadAsync(Guid organizationId, Guid subject,
         bool isStudent, CancellationToken ct, bool isViewer = false)
     {

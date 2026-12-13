@@ -94,6 +94,35 @@ public sealed class BusinessCohortScopeReaderTests(PostgresFixture fixture)
         Assert.Empty(await reader.ReadAsync(org, user, false, CancellationToken.None, isViewer: true));
     }
 
+    [Fact]
+    public async Task Site_direction_requires_active_responsibility_without_any_cohort_and_is_tenant_bound()
+    {
+        await using var db = fixture.CreateContext();
+        var org = Guid.NewGuid(); var otherOrg = Guid.NewGuid(); var user = Guid.NewGuid();
+        var member = OrganizationMember.Create(org, user, Email(), "QA", "Director");
+        var profile = new SiteDirectionProfile(Guid.NewGuid(), member.Id, org);
+        db.OrganizationMembers.Add(member);
+        db.SiteDirectionProfiles.Add(profile);
+        var active = TrainingSite.Create(org, Code("S"), "Managed", "Nice");
+        var attention = TrainingSite.Create(org, Code("S"), "Attention", "Nice", status: TrainingSiteStatus.Attention);
+        var inactive = TrainingSite.Create(org, Code("S"), "Inactive", "Nice", status: TrainingSiteStatus.Inactive);
+        var unrelated = TrainingSite.Create(org, Code("S"), "Other", "Nice");
+        var foreign = TrainingSite.Create(otherOrg, Code("S"), "Foreign", "Nice");
+        foreach (var site in new[] { active, attention, inactive, foreign }) site.AssignManager(user, "QA Director");
+        db.TrainingSites.AddRange(active, attention, inactive, unrelated, foreign);
+        await db.SaveChangesAsync();
+        var reader = Reader(db);
+        var ids = await reader.ReadManagedSiteIdsAsync(org, user, CancellationToken.None);
+        Assert.Equal(new[] { active.Id, attention.Id }.Order().ToArray(), ids.Order().ToArray());
+        Assert.Empty(await reader.ReadManagedSiteIdsAsync(otherOrg, user, CancellationToken.None));
+        active.AssignManager(Guid.NewGuid(), "Replacement");
+        await db.SaveChangesAsync();
+        Assert.Equal(attention.Id, Assert.Single(await reader.ReadManagedSiteIdsAsync(org, user, CancellationToken.None)));
+        profile.SetActive(false);
+        await db.SaveChangesAsync();
+        Assert.Empty(await reader.ReadManagedSiteIdsAsync(org, user, CancellationToken.None));
+    }
+
     private static BusinessCohortScopeReader Reader(PedagoraPilotDbContext db) => new(
         new OrganizationMemberRepository(db), new LearnerProfileRepository(db), new EnrollmentRepository(db),
         new CohortTrainerAssignmentRepository(db), new CohortRepository(db), new ProgramOfferingRepository(db),

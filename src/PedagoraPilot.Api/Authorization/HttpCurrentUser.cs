@@ -30,31 +30,51 @@ public sealed class HttpCurrentUser : ICurrentUser
             var principal = User;
             if (!ReferenceEquals(principal, _scopePrincipal))
             {
-                _contextualScopes = ParseContextualScopes(Permissions);
+                _contextualScopes = ReadContextualScopes();
                 _scopePrincipal = principal;
             }
-            return _contextualScopes ??= ParseContextualScopes(Permissions);
+            return _contextualScopes ??= ReadContextualScopes();
         }
+    }
+
+    private bool VerifiedBusinessPrincipal =>
+        User.Identity?.AuthenticationType is ("AuthGateOidcBusiness" or "AuthGateLegacyBusiness");
+
+    private IReadOnlyCollection<ContextualScopeAssignment> ReadContextualScopes()
+    {
+        var parsed = ParseContextualScopes(Permissions);
+        if (!EffectiveProductGrantPolicy.HasSiteDirection(Roles)) return parsed;
+        // An old standalone bearer scope is not proof of a current responsibility.
+        // Standard and SSO must pass through the live product projection.
+        if (!VerifiedBusinessPrincipal || !EffectiveProductGrantPolicy.IsSiteDirectionOnly(Roles)) return [];
+        return parsed.Where(scope => scope.Level == ContextualScopeLevel.Site).ToArray();
     }
 
     public bool HasContextualScopeRestrictions =>
         !IsPlatformAdministrator
-        && ((EffectiveProductGrantPolicy.IsReadOnlyOnly(Roles)
+        && (EffectiveProductGrantPolicy.HasSiteDirection(Roles) || (EffectiveProductGrantPolicy.IsReadOnlyOnly(Roles)
                 && ContextualScopes.All(scope => scope.Level != ContextualScopeLevel.Organization))
             || (User.Identity?.AuthenticationType is ("AuthGateOidcBusiness" or "AuthGateLegacyBusiness")
                 && ContextualScopes.All(scope => scope.Level != ContextualScopeLevel.Organization))
             || (Permissions.Any(p => p.StartsWith(ScopePrefix, StringComparison.OrdinalIgnoreCase))
                 && ContextualScopes.All(scope => scope.Level != ContextualScopeLevel.Organization)));
 
-    public bool HasPermission(string permission) => IsAuthenticated && (IsPlatformAdministrator ||
-        (Permissions.Contains(permission) && (!EffectiveProductGrantPolicy.IsReadOnlyOnly(Roles) ||
-            EffectiveProductGrantPolicy.Resolve(Roles, [permission], []).Length != 0)));
+    public bool HasPermission(string permission)
+    {
+        if (!IsAuthenticated) return false;
+        if (EffectiveProductGrantPolicy.HasSiteDirection(Roles) &&
+            (!VerifiedBusinessPrincipal || !EffectiveProductGrantPolicy.IsSiteDirectionOnly(Roles) ||
+                EffectiveProductGrantPolicy.IsSiteDirectionGlobalPermission(permission))) return false;
+        return IsPlatformAdministrator || (Permissions.Contains(permission) &&
+            (!EffectiveProductGrantPolicy.IsReadOnlyOnly(Roles) ||
+                EffectiveProductGrantPolicy.Resolve(Roles, [permission], []).Length != 0));
+    }
 
     public bool IsPlatformAdministrator
     {
         get
         {
-            if (!IsAuthenticated || User.Identity?.AuthenticationType is ("AuthGateOidcBusiness" or "AuthGateLegacyBusiness")) return false;
+            if (!IsAuthenticated || VerifiedBusinessPrincipal || EffectiveProductGrantPolicy.HasSiteDirection(Roles)) return false;
             if (string.Equals(User.FindFirst(AuthGateClaimNames.PlatformAdmin)?.Value, "true", StringComparison.OrdinalIgnoreCase))
                 return true;
             return Roles.Any(role => role.Equals("PlatformAdministrator", StringComparison.OrdinalIgnoreCase) || role.Equals("PlatformAdmin", StringComparison.OrdinalIgnoreCase) || role.Equals("SuperAdmin", StringComparison.OrdinalIgnoreCase));
