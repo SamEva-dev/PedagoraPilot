@@ -8,6 +8,7 @@ using PedagoraPilot.Application.Training.Cohorts;
 using PedagoraPilot.Contracts.Catalog;
 using PedagoraPilot.Contracts.Workspace;
 using PedagoraPilot.Domain.Catalog;
+using PedagoraPilot.Security.Contracts;
 
 namespace PedagoraPilot.Application.Organizations.Workspace;
 
@@ -57,6 +58,20 @@ public sealed class GetWorkspaceBootstrapQueryHandler(
 
         if (currentUser.HasContextualScopeRestrictions)
             ss = ss.Where(x => currentUser.CanViewSite(x.Id)).ToList();
+
+        // Keep the operational hierarchy unchanged. Administrative visibility is
+        // separately scoped and must never enable an inactive context.
+        var inactiveSites = organizationIds.Length == 0 ||
+            (!currentUser.HasPermission(PedagoraPilotPermissionCodes.Sites.View) &&
+             !currentUser.HasPermission(PedagoraPilotPermissionCodes.Sites.Manage))
+            ? []
+            : await sites.Query(false)
+                .Where(x => organizationIds.Contains(x.OrganizationId) &&
+                    (x.Status == Domain.Organizations.TrainingSiteStatus.Inactive ||
+                     x.Status == Domain.Organizations.TrainingSiteStatus.Archived))
+                .OrderBy(x => x.Name).ToListAsync(ct);
+        if (currentUser.HasContextualScopeRestrictions)
+            inactiveSites = inactiveSites.Where(x => currentUser.CanViewSite(x.Id)).ToList();
 
         var siteIds = ss.Select(x => x.Id).ToArray();
 
@@ -163,7 +178,7 @@ public sealed class GetWorkspaceBootstrapQueryHandler(
                 x.SecondaryColor ?? string.Empty, x.CountryCode))
             .ToArray();
 
-        var siteDtos = ss.Select(x =>
+        WorkspaceSiteDto ToSiteDto(Domain.Organizations.TrainingSite x)
         {
             var o = orgs.First(y => y.Id == x.OrganizationId);
             return new WorkspaceSiteDto(
@@ -179,9 +194,10 @@ public sealed class GetWorkspaceBootstrapQueryHandler(
                 x.Phone,
                 x.Email,
                 x.Manager,
-                x.Status.ToString().ToLowerInvariant(),
+                x.IsActive ? x.Status.ToString().ToLowerInvariant() : "inactive",
                 x.IsActive, x.ManagerAuthGateUserId);
-        }).ToArray();
+        }
+        var siteDtos = ss.Select(ToSiteDto).ToArray();
 
         var programDtos = pp.Select(p =>
         {
@@ -261,6 +277,7 @@ public sealed class GetWorkspaceBootstrapQueryHandler(
                     firstOrg.Id,
                     firstSite?.Id,
                     firstOffer?.ProgramId,
-                    firstCohort?.Id.Value));
+                    firstCohort?.Id.Value))
+        { InactiveSites = inactiveSites.Select(ToSiteDto).ToArray() };
     }
 }
