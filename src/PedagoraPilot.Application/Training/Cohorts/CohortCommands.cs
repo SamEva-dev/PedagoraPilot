@@ -4,7 +4,7 @@ using PedagoraPilot.Contracts.Training;
 using PedagoraPilot.Domain.Identifiers;
 
 namespace PedagoraPilot.Application.Training.Cohorts;
-public sealed record CreateCohortCommand(Guid ProgramOfferingId, Guid ReferentialVersionId, string Code, string Name, DateOnly StartDate, DateOnly EndDate, int Capacity, Guid? PedagogicalManagerAuthGateUserId, string? PedagogicalManagerDisplayName, string? ExternalKey, string? InitialStatus = null) : ICommand<CohortDto>;
+public sealed record CreateCohortCommand(Guid ProgramOfferingId, Guid ReferentialVersionId, string Code, string Name, DateOnly StartDate, DateOnly EndDate, int Capacity, Guid? PedagogicalManagerAuthGateUserId, string? PedagogicalManagerDisplayName, string? ExternalKey, string? InitialStatus = null) : ICommand<CohortDto>, ISerializableTransactionalRequest;
 public sealed record ReassignCohortManagerCommand(CohortId Id, Guid AuthGateUserId) : ICommand<CohortDto>;
 public sealed record DeleteCohortCommand(CohortId Id) : ICommand<bool>;
 public sealed record UpdateCohortCommand(CohortId Id, string Name, DateOnly StartDate, DateOnly EndDate, int Capacity, string Status) : ICommand<CohortDto>;

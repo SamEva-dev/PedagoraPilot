@@ -20,7 +20,7 @@ internal static class LearningProgressDtoFactory
     public static CompetencyDefinitionDto Definition(CompetencyDefinition x, IObjectMapper mapper)
     {
         var m = mapper.Map<CompetencyDefinition, CompetencyDefinitionReadModel>(x);
-        return new(m.Id.Value, m.ReferentialVersionId, m.ParentId?.Value, m.Code, m.Title, m.Kind.ToString().ToLowerInvariant(), m.SortOrder, m.Active);
+        return new(m.Id.Value, m.ReferentialVersionId, m.ParentId?.Value, m.Code, m.Title, m.Kind.ToString().ToLowerInvariant(), m.SortOrder, m.Active, m.EvaluationCriteria);
     }
 
     public static LearnerCompetencyDto Competency(LearnerCompetencyRecord x, CompetencyDefinition d, IObjectMapper mapper)
@@ -136,7 +136,7 @@ public sealed class CreateCompetencyDefinitionCommandHandler(ICompetencyDefiniti
                 throw new ValidationApplicationException(ErrorKeys.CompetencyParentInvalid);
             parentId = parent.Id;
         }
-        var entity = CompetencyDefinition.Create(r.ReferentialVersionId, parentId, code, r.Title, kind, r.SortOrder, r.Active);
+        var entity = CompetencyDefinition.Create(r.ReferentialVersionId, parentId, code, r.Title, kind, r.SortOrder, r.Active, evaluationCriteria: r.EvaluationCriteria);
         version.RegisterCompetencyChange();
         await definitions.AddAsync(entity, ct);
         return LearningProgressDtoFactory.Definition(entity, mapper);
@@ -169,7 +169,7 @@ public sealed class UpdateCompetencyDefinitionCommandHandler(ICompetencyDefiniti
                 throw new ValidationApplicationException(ErrorKeys.CompetencyParentInvalid);
             parentId = parent.Id;
         }
-        entity.Update(parentId, code, r.Title, kind, r.SortOrder, r.Active);
+        entity.Update(parentId, code, r.Title, kind, r.SortOrder, r.Active, r.EvaluationCriteria);
         version.RegisterCompetencyChange();
         return LearningProgressDtoFactory.Definition(entity, mapper);
     }
@@ -268,7 +268,7 @@ public sealed class CreatePedagogicalTopicCommandHandler(IPedagogicalTopicReposi
 {
     public async Task<PedagogicalTopicDto> Handle(CreatePedagogicalTopicCommand r, CancellationToken ct)
     {
-        await TenantCatalogAccess.EnsureReferentialVersionAsync(current, r.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct, manage: true);
+        var version = await PedagoraPilot.Application.Catalog.Referentials.ReferentialLibraryAccess.LoadDraft(r.ReferentialVersionId, current, versions, referentials, offerings, sites, programs, ct);
         if (await topics.Query(false).AnyAsync(x => x.ReferentialVersionId == r.ReferentialVersionId && x.Number == r.Number, ct))
             throw new ConflictApplicationException(ErrorKeys.PedagogicalTopicNumberConflict);
 
@@ -289,7 +289,7 @@ public sealed class ImportTpEcsr58TopicsCommandHandler(
     IReferentialVersionRepository versions,
     IReferentialRepository referentials,
     IProgramOfferingRepository offerings,
-    ITrainingSiteRepository sites, ITrainingProgramRepository programs) : IRequestHandler<ImportTpEcsr58TopicsCommand, IReadOnlyCollection<PedagogicalTopicDto>>
+    ITrainingSiteRepository sites, ITrainingProgramRepository programs, IProgramFamilyRepository families) : IRequestHandler<ImportTpEcsr58TopicsCommand, IReadOnlyCollection<PedagogicalTopicDto>>
 {
     private sealed record SeedTopic(int Number, string Title, string Category);
 
@@ -355,41 +355,34 @@ public sealed class ImportTpEcsr58TopicsCommandHandler(
         new(58, "Les justifications des politiques de S.R.", "pedagogy"),
     };
 
+    public static IReadOnlyCollection<PedagogicalTopic> BuildCatalog(Guid versionId) => Catalog.Select(seed =>
+        PedagogicalTopic.Create(versionId, $"SHEET-{seed.Number:D3}", seed.Number, seed.Title, seed.Category, 20,
+            "Bibliothèque pédagogique TP ECSR", true)).ToArray();
+
     public async Task<IReadOnlyCollection<PedagogicalTopicDto>> Handle(ImportTpEcsr58TopicsCommand r, CancellationToken ct)
     {
-        await TenantCatalogAccess.EnsureReferentialVersionAsync(current, r.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct, manage: true);
+        var version = await PedagoraPilot.Application.Catalog.Referentials.ReferentialLibraryAccess.LoadDraft(r.ReferentialVersionId, current, versions, referentials, offerings, sites, programs, ct);
 
+        var program = await PedagoraPilot.Application.Catalog.Referentials.ReferentialModulesAccess.Program(version, referentials, programs, ct);
+        var family = await families.GetByIdAsync(program.FamilyId, false, ct);
+        if (family?.Code != "ROAD_EDUCATION" || version.CertificationCode?.Trim().ToUpperInvariant() is not ("RNCP41862" or "RNCP35329"))
+            throw new ConflictApplicationException("REFERENTIAL_LIBRARY_ECSR_ONLY");
         var existingNumbers = (await topics.Query(false)
             .Where(x => x.ReferentialVersionId == r.ReferentialVersionId && x.Number.HasValue)
             .Select(x => x.Number!.Value)
             .ToListAsync(ct))
             .ToHashSet();
 
-        foreach (var seed in Catalog.Where(x => !existingNumbers.Contains(x.Number)))
+        var added = new List<PedagogicalTopic>();
+        foreach (var entity in BuildCatalog(r.ReferentialVersionId).Where(x => x.Number.HasValue && !existingNumbers.Contains(x.Number.Value)))
         {
-            var entity = PedagogicalTopic.Create(
-                r.ReferentialVersionId,
-                $"SHEET-{seed.Number:D3}",
-                seed.Number,
-                seed.Title,
-                seed.Category,
-                20,
-                "Liste officielle des 58 fiches pédagogiques TP ECSR",
-                true,
-                null,
-                null,
-                null,
-                null);
             await topics.AddAsync(entity, ct);
+            added.Add(entity);
         }
 
-        return (await topics.Query(false)
-            .Where(x => x.ReferentialVersionId == r.ReferentialVersionId)
-            .OrderBy(x => x.Number)
-            .ThenBy(x => x.Code)
-            .ToListAsync(ct))
-            .Select(x => LearningProgressDtoFactory.Topic(x, mapper))
-            .ToArray();
+        return (await topics.Query(false).Where(x => x.ReferentialVersionId == r.ReferentialVersionId).ToListAsync(ct))
+            .Concat(added).DistinctBy(x => x.Id).OrderBy(x => x.Number).ThenBy(x => x.Code)
+            .Select(x => LearningProgressDtoFactory.Topic(x, mapper)).ToArray();
     }
 }
 
@@ -400,7 +393,7 @@ public sealed class UpdatePedagogicalTopicCommandHandler(IPedagogicalTopicReposi
         var entity = await topics.GetByIdAsync(r.TopicId, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.PedagogicalTopicNotFound);
         if (entity.ReferentialVersionId != r.ReferentialVersionId)
             throw new ConflictApplicationException(ErrorKeys.TopicReferentialMismatch);
-        await TenantCatalogAccess.EnsureReferentialVersionAsync(current, entity.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct, manage: true);
+        var version = await PedagoraPilot.Application.Catalog.Referentials.ReferentialLibraryAccess.LoadDraft(entity.ReferentialVersionId, current, versions, referentials, offerings, sites, programs, ct);
         if (await topics.Query(false).AnyAsync(x => x.ReferentialVersionId == entity.ReferentialVersionId && x.Number == r.Number && x.Id != entity.Id, ct))
             throw new ConflictApplicationException(ErrorKeys.PedagogicalTopicNumberConflict);
 
@@ -416,7 +409,7 @@ public sealed class DeletePedagogicalTopicCommandHandler(IPedagogicalTopicReposi
         var entity = await topics.GetByIdAsync(r.TopicId, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.PedagogicalTopicNotFound);
         if (entity.ReferentialVersionId != r.ReferentialVersionId)
             throw new ConflictApplicationException(ErrorKeys.TopicReferentialMismatch);
-        await TenantCatalogAccess.EnsureReferentialVersionAsync(current, entity.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct, manage: true);
+        var version = await PedagoraPilot.Application.Catalog.Referentials.ReferentialLibraryAccess.LoadDraft(entity.ReferentialVersionId, current, versions, referentials, offerings, sites, programs, ct);
         if (await progress.Query(false).AnyAsync(x => x.TopicId == entity.Id, ct))
             throw new ConflictApplicationException(ErrorKeys.PedagogicalTopicInUse);
         topics.Remove(entity);

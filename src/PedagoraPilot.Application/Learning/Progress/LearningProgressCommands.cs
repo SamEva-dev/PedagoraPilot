@@ -4,8 +4,8 @@ using PedagoraPilot.Contracts.Learning;
 using PedagoraPilot.Domain.Identifiers;
 
 namespace PedagoraPilot.Application.Learning.Progress;
-public sealed record CreateCompetencyDefinitionCommand(Guid ReferentialVersionId, Guid? ParentId, string Code, string Title, string Kind, int SortOrder, bool Active) : ICommand<CompetencyDefinitionDto>;
-public sealed record UpdateCompetencyDefinitionCommand(Guid ReferentialVersionId, CompetencyDefinitionId CompetencyDefinitionId, Guid? ParentId, string Code, string Title, string Kind, int SortOrder, bool Active) : ICommand<CompetencyDefinitionDto>;
+public sealed record CreateCompetencyDefinitionCommand(Guid ReferentialVersionId, Guid? ParentId, string Code, string Title, string Kind, int SortOrder, bool Active, string? EvaluationCriteria = null) : ICommand<CompetencyDefinitionDto>;
+public sealed record UpdateCompetencyDefinitionCommand(Guid ReferentialVersionId, CompetencyDefinitionId CompetencyDefinitionId, Guid? ParentId, string Code, string Title, string Kind, int SortOrder, bool Active, string? EvaluationCriteria = null) : ICommand<CompetencyDefinitionDto>;
 public sealed record DeleteCompetencyDefinitionCommand(Guid ReferentialVersionId, CompetencyDefinitionId CompetencyDefinitionId) : ICommand<bool>;
 public sealed record EvaluateCompetencyCommand(EnrollmentId EnrollmentId, CompetencyDefinitionId CompetencyDefinitionId, string Level, decimal? Score, string? Comment, Guid? EvaluatorAuthGateUserId, string? EvaluatorDisplayName, DateTimeOffset? EvaluatedAtUtc) : ICommand<LearnerCompetencyDto>;
 public sealed record CreatePedagogicalTopicCommand(Guid ReferentialVersionId, int Number, string Title, string Category, int DurationMinutes, string? Reference, bool Active, string? Objective, string? Example, string? Correction) : ICommand<PedagogicalTopicDto>;

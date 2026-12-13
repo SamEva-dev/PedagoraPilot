@@ -22,7 +22,8 @@ public static class CatalogReferenceDataSeeder
         new("HEAVY_VEHICLE", "Groupe lourd", "ph-truck"),
         new("PASSENGER_TRANSPORT", "Transport de voyageurs", "ph-bus"),
         new("EMERGENCY_MEDICAL", "Transport sanitaire", "ph-ambulance"),
-        new("FIRST_AID", "Premiers secours", "ph-first-aid-kit")
+        new("FIRST_AID", "Premiers secours", "ph-first-aid-kit"),
+        new("CUSTOM", "Formation personnalisée", "ph-pencil-simple")
     ];
 
     public static async Task SeedAsync(IServiceProvider services, CancellationToken ct = default)

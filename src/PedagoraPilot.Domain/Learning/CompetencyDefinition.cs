@@ -31,6 +31,7 @@ public sealed class CompetencyDefinition : AggregateRoot<CompetencyDefinitionId>
     public string Code { get; private set; } = string.Empty;
     public string Title { get; private set; } = string.Empty;
     public CompetencyKind Kind { get; private set; }
+    public string? EvaluationCriteria { get; private set; }
     public int SortOrder { get; private set; }
     public bool Active { get; private set; }
     public string? ExternalKey { get; private set; }
@@ -38,9 +39,15 @@ public sealed class CompetencyDefinition : AggregateRoot<CompetencyDefinitionId>
     public DateTime UpdatedAtUtc { get; private set; }
     public long Version { get; private set; }
 
-    public static CompetencyDefinition Create(Guid referentialVersionId, CompetencyDefinitionId? parentId, string code, string title, CompetencyKind kind, int sortOrder, bool active = true, string? externalKey = null) => new(CompetencyDefinitionId.New(), referentialVersionId, parentId, code, title, kind, sortOrder, active, externalKey);
-    public void Update(CompetencyDefinitionId? parentId, string code, string title, CompetencyKind kind, int sortOrder, bool active)
+    public static CompetencyDefinition Create(Guid referentialVersionId, CompetencyDefinitionId? parentId, string code, string title, CompetencyKind kind, int sortOrder, bool active = true, string? externalKey = null, string? evaluationCriteria = null)
     {
+        var entity = new CompetencyDefinition(CompetencyDefinitionId.New(), referentialVersionId, parentId, code, title, kind, sortOrder, active, externalKey);
+        entity.EvaluationCriteria = NormalizeCriteria(evaluationCriteria);
+        return entity;
+    }
+    public void Update(CompetencyDefinitionId? parentId, string code, string title, CompetencyKind kind, int sortOrder, bool active, string? evaluationCriteria = null)
+    {
+        var criteria = evaluationCriteria is null ? EvaluationCriteria : NormalizeCriteria(evaluationCriteria);
         if (parentId.HasValue && parentId.Value == Id)
             throw new DomainException("COMPETENCY_PARENT_INVALID");
         ParentId = parentId;
@@ -51,9 +58,18 @@ public sealed class CompetencyDefinition : AggregateRoot<CompetencyDefinitionId>
         Kind = kind;
         SortOrder = sortOrder;
         Active = active;
+        EvaluationCriteria = criteria;
         UpdatedAtUtc = DateTime.UtcNow;
         Version++;
     }
+    private static string? NormalizeCriteria(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var normalized = string.Join("\n", value.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0));
+        if (normalized.Length > 8000) throw new DomainException("COMPETENCY_CRITERIA_TOO_LONG");
+        return normalized;
+    }
+
     private static string NormalizeRequired(string value, string key, int max)
     {
         if (string.IsNullOrWhiteSpace(value))

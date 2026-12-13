@@ -50,25 +50,68 @@ public sealed class CertificationScheme : AggregateRoot<CertificationSchemeId>
             throw new DomainException("CERTIFICATION_UNIT_DUPLICATE");
         var unit = new CertificationUnit(CertificationUnitId.New(), Id, normalized, Required(title, "CERTIFICATION_UNIT_TITLE_REQUIRED", 300), sortOrder);
         _units.Add(unit);
-        UpdatedAtUtc = DateTime.UtcNow;
+        Touch();
         return unit;
     }
 
     public CertificationStepDefinition AddStep(CertificationUnitId? unitId, string code, string title, CertificationStepKind kind, int durationMinutes, int sortOrder)
     {
         EnsureDraft();
-        if (durationMinutes <= 0)
+        if (durationMinutes is <= 0 or > 10080)
             throw new DomainException("CERTIFICATION_STEP_DURATION_INVALID");
         if (unitId.HasValue && _units.All(x => x.Id != unitId.Value))
             throw new DomainException("CERTIFICATION_UNIT_NOT_FOUND");
+        if (!Enum.IsDefined(kind)) throw new DomainException("CERTIFICATION_STEP_KIND_INVALID");
         var normalized = Required(code, "CERTIFICATION_STEP_CODE_REQUIRED", 100).ToUpperInvariant();
         if (_steps.Any(x => x.Code == normalized))
             throw new DomainException("CERTIFICATION_STEP_DUPLICATE");
         var step = new CertificationStepDefinition(CertificationStepDefinitionId.New(), Id, unitId, normalized, Required(title, "CERTIFICATION_STEP_TITLE_REQUIRED", 300), kind, durationMinutes, sortOrder);
         _steps.Add(step);
-        UpdatedAtUtc = DateTime.UtcNow;
+        Touch();
         return step;
     }
+
+    public void UpdateUnit(CertificationUnitId id, string code, string title, int sortOrder)
+    {
+        EnsureDraft();
+        var unit = _units.SingleOrDefault(x => x.Id == id) ?? throw new DomainException("CERTIFICATION_UNIT_NOT_FOUND");
+        var normalized = Required(code, "CERTIFICATION_UNIT_CODE_REQUIRED", 80).ToUpperInvariant();
+        if (_units.Any(x => x.Id != id && x.Code == normalized)) throw new DomainException("CERTIFICATION_UNIT_DUPLICATE");
+        unit.Update(normalized, Required(title, "CERTIFICATION_UNIT_TITLE_REQUIRED", 300), sortOrder);
+        Touch();
+    }
+
+    public void UpdateStep(CertificationStepDefinitionId id, CertificationUnitId? unitId, string code, string title, CertificationStepKind kind, int durationMinutes, int sortOrder)
+    {
+        EnsureDraft();
+        var step = _steps.SingleOrDefault(x => x.Id == id) ?? throw new DomainException("CERTIFICATION_STEP_NOT_FOUND");
+        if (durationMinutes is <= 0 or > 10080) throw new DomainException("CERTIFICATION_STEP_DURATION_INVALID");
+        if (!Enum.IsDefined(kind)) throw new DomainException("CERTIFICATION_STEP_KIND_INVALID");
+        if (unitId.HasValue && _units.All(x => x.Id != unitId.Value)) throw new DomainException("CERTIFICATION_UNIT_NOT_FOUND");
+        var normalized = Required(code, "CERTIFICATION_STEP_CODE_REQUIRED", 100).ToUpperInvariant();
+        if (_steps.Any(x => x.Id != id && x.Code == normalized)) throw new DomainException("CERTIFICATION_STEP_DUPLICATE");
+        step.Update(unitId, normalized, Required(title, "CERTIFICATION_STEP_TITLE_REQUIRED", 300), kind, durationMinutes, sortOrder);
+        Touch();
+    }
+
+    public void RemoveStep(CertificationStepDefinitionId id)
+    {
+        EnsureDraft();
+        var step = _steps.SingleOrDefault(x => x.Id == id) ?? throw new DomainException("CERTIFICATION_STEP_NOT_FOUND");
+        _steps.Remove(step);
+        Touch();
+    }
+
+    public void RemoveUnit(CertificationUnitId id)
+    {
+        EnsureDraft();
+        var unit = _units.SingleOrDefault(x => x.Id == id) ?? throw new DomainException("CERTIFICATION_UNIT_NOT_FOUND");
+        if (_steps.Any(x => x.UnitId == id)) throw new DomainException("CERTIFICATION_UNIT_IN_USE");
+        _units.Remove(unit);
+        Touch();
+    }
+
+    private void Touch() { UpdatedAtUtc = DateTime.UtcNow; Version++; }
 
     public void Publish(DateOnly effectiveFrom, DateOnly? effectiveTo)
     {
@@ -80,7 +123,7 @@ public sealed class CertificationScheme : AggregateRoot<CertificationSchemeId>
         EffectiveFrom = effectiveFrom;
         EffectiveTo = effectiveTo;
         Status = CertificationSchemeStatus.Published;
-        UpdatedAtUtc = DateTime.UtcNow;
+        Touch();
         RaiseDomainEvent(new CertificationSchemePublishedDomainEvent(Id, ReferentialVersionId));
     }
 
@@ -89,7 +132,7 @@ public sealed class CertificationScheme : AggregateRoot<CertificationSchemeId>
         if (Status == CertificationSchemeStatus.Archived)
             return;
         Status = CertificationSchemeStatus.Archived;
-        UpdatedAtUtc = DateTime.UtcNow;
+        Touch();
         RaiseDomainEvent(new CertificationSchemeArchivedDomainEvent(Id, ReferentialVersionId));
     }
 
@@ -125,6 +168,8 @@ public sealed class CertificationUnit
         SortOrder = sortOrder;
     }
 
+    internal void Update(string code, string title, int sortOrder) { Code = code; Title = title; SortOrder = sortOrder; }
+
     public CertificationUnitId Id { get; private set; }
     public CertificationSchemeId SchemeId { get; private set; }
     public string Code { get; private set; } = string.Empty;
@@ -149,6 +194,9 @@ public sealed class CertificationStepDefinition
         DurationMinutes = durationMinutes;
         SortOrder = sortOrder;
     }
+
+    internal void Update(CertificationUnitId? unitId, string code, string title, CertificationStepKind kind, int durationMinutes, int sortOrder)
+    { UnitId = unitId; Code = code; Title = title; Kind = kind; DurationMinutes = durationMinutes; SortOrder = sortOrder; }
 
     public CertificationStepDefinitionId Id { get; private set; }
     public CertificationSchemeId SchemeId { get; private set; }

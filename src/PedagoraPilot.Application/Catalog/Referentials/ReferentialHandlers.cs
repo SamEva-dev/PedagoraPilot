@@ -105,13 +105,14 @@ public sealed class CreateReferentialVersionCommandHandler(IReferentialRepositor
             throw new ConflictApplicationException(ErrorKeys.ReferentialVersionAlreadyExists);
 
         var family = await families.GetByIdAsync(p.FamilyId, false, ct);
-        if (r.Publish && RoadReferentialInitialization.RequiresReview(family?.Code))
-            throw new ConflictApplicationException(ErrorKeys.ReferentialReviewRequired);
+        // Creation requires Manage, not Publish. Never allow a combined operation
+        // to bypass the dedicated publication permission and its validation.
+        if (r.Publish)
+            throw new ConflictApplicationException(r.SourceVersionId.HasValue
+                ? ErrorKeys.ReferentialCloneDraftRequired : ErrorKeys.ReferentialReviewRequired);
         ReferentialVersion? source = null;
         if (r.SourceVersionId.HasValue)
         {
-            if (r.Publish)
-                throw new ConflictApplicationException(ErrorKeys.ReferentialCloneDraftRequired);
             // Authorize before reading source contents, including contextual grants.
             await TenantCatalogAccess.EnsureReferentialVersionAsync(current, r.SourceVersionId.Value,
                 versions, refs, offerings, sites, programs, ct, manage: true);
@@ -128,30 +129,27 @@ public sealed class CreateReferentialVersionCommandHandler(IReferentialRepositor
             source is null ? r.NotesKey : source.NotesKey, source is null ? r.ExternalKey : null);
         if (source is not null)
         {
+            if (string.Equals(source.CertificationCode, v.CertificationCode, StringComparison.OrdinalIgnoreCase))
+                v.SetRegulatoryIdentity(source.Registry, source.QualificationLevel, source.Certifier, source.NsfCode,
+                    source.Formacode, source.PreviousCertificationCode, source.OfficialSource, source.RegulatoryFrom, source.RegulatoryTo);
+            if (source.TrainingRequirementsJson is not null) v.SetTrainingRequirements(source.GetTrainingRequirements());
             await ReferentialContentCopy.CopyAsync(source.Id, v.Id, competencies, topics, activities, documents,
                 schemes, structures, ct);
         }
         else
         {
             await RoadReferentialInitialization.SeedNewDraftAsync(v, family?.Code, competencies, ct);
-        }
-        if (r.Publish)
-        {
-            // A new DEA version has no persisted structure yet. Publication must fail closed.
-            await DeaReferentialPublicationGuard.EnsureCanPublishAsync(p, v.Id, families, structures, ct);
-            var actives = await versions.Query(true)
-                .Where(x => x.ReferentialId == r.ReferentialId && x.Status == ReferentialVersionStatus.Active)
-                .ToListAsync(ct);
-            foreach (var old in actives)
-                old.Archive(r.EffectiveFrom.AddDays(-1));
-            v.Publish(DateTime.UtcNow);
+            await EcsrTemplateInitialization.FillAsync(v, family?.Code, v.Capabilities, topics, schemes, ct);
+            await MotorcycleTemplateInitialization.FillAsync(v, family?.Code, v.Capabilities, schemes, ct);
+            await HeavyVehicleTemplateInitialization.FillAsync(v, family?.Code, v.Capabilities, schemes, ct);
+            await DeaTemplateInitialization.FillAsync(v, family?.Code, p.OrganizationId, structures, ct);
         }
         await versions.AddAsync(v, ct);
         return GetReferentialsQueryHandler.ToDto(v, rf, p);
     }
 }
 
-public sealed class PublishReferentialVersionCommandHandler(IReferentialRepository refs, IReferentialVersionRepository versions, ITrainingProgramRepository programs, IProgramFamilyRepository families, IDeaReferentialStructureRepository structures, ICompetencyDefinitionRepository competencies, ICurrentUser current) : IRequestHandler<PublishReferentialVersionCommand, ReferentialVersionDto>
+public sealed class PublishReferentialVersionCommandHandler(IReferentialRepository refs, IReferentialVersionRepository versions, ITrainingProgramRepository programs, IProgramFamilyRepository families, IDeaReferentialStructureRepository structures, ICompetencyDefinitionRepository competencies, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ICurrentUser current, IPedagogicalTopicRepository topics, ICertificationSchemeRepository schemes) : IRequestHandler<PublishReferentialVersionCommand, ReferentialVersionDto>
 {
     public async Task<ReferentialVersionDto> Handle(PublishReferentialVersionCommand r, CancellationToken ct)
     {
@@ -162,13 +160,15 @@ public sealed class PublishReferentialVersionCommandHandler(IReferentialReposito
             TenantScope.Ensure(current, p.OrganizationId.Value);
         else
             TenantScope.RequirePlatform(current);
+        await TenantCatalogAccess.EnsureReferentialVersionAsync(current, v.Id, versions, refs, offerings, sites, programs, ct, manage: true);
         if (v.Status != ReferentialVersionStatus.Draft)
             throw new ConflictApplicationException(ErrorKeys.ReferentialVersionNotDraft);
-        var family = await families.GetByIdAsync(p.FamilyId, false, ct);
-        await RoadReferentialInitialization.EnsureNonEmptyAsync(v.Id, family?.Code, competencies, ct);
-        // Validate the DEA JSON source of truth BEFORE archiving any currently active version.
-        await DeaReferentialPublicationGuard.EnsureCanPublishAsync(p, v.Id, families, structures, ct);
+        var blockers = await ReferentialPublicationReadiness.ReadAsync(v, p, families, structures, versions, competencies, topics, schemes, ct);
+        if (blockers.Count > 0) throw new ConflictApplicationException(blockers.First());
         var actives = await versions.Query(true).Where(x => x.ReferentialId == v.ReferentialId && x.Status == ReferentialVersionStatus.Active && x.Id != v.Id).ToListAsync(ct);
+        // Validate all dates before touching any existing active version.
+        if (actives.Any(old => v.EffectiveFrom <= old.EffectiveFrom))
+            throw new ConflictApplicationException("REFERENTIAL_ARCHIVE_DATE_INVALID");
         foreach (var old in actives)
             old.Archive(v.EffectiveFrom.AddDays(-1));
         v.Publish(DateTime.UtcNow);
@@ -191,7 +191,7 @@ public sealed class GetReferentialVersionDetailsQueryHandler(
     ICertificationSchemeRepository certificationSchemes,
     ICohortRepository cohorts,
     IEnrollmentRepository enrollments,
-    ICurrentUser current) : IRequestHandler<GetReferentialVersionDetailsQuery, ReferentialVersionDetailsDto>
+    ICurrentUser current, IProgramFamilyRepository families, IDeaReferentialStructureRepository structures) : IRequestHandler<GetReferentialVersionDetailsQuery, ReferentialVersionDetailsDto>
 {
     public async Task<ReferentialVersionDetailsDto> Handle(GetReferentialVersionDetailsQuery request, CancellationToken ct)
     {
@@ -278,6 +278,13 @@ public sealed class GetReferentialVersionDetailsQueryHandler(
             enrollmentCounts.GetValueOrDefault(x.Id, 0),
             x.Status.ToString().ToLowerInvariant())).ToArray();
 
+        IReadOnlyCollection<string> blockers = [];
+        if (version.Status == ReferentialVersionStatus.Draft)
+        {
+            var rf = await referentials.GetByIdAsync(version.ReferentialId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.ReferentialNotFound);
+            var program = await programs.GetByIdAsync(rf.ProgramId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.ProgramNotFound);
+            blockers = await ReferentialPublicationReadiness.ReadAsync(version, program, families, structures, versions, competencies, topics, certificationSchemes, ct);
+        }
         return new ReferentialVersionDetailsDto(
             version.Id,
             topicCount,
@@ -285,7 +292,9 @@ public sealed class GetReferentialVersionDetailsQueryHandler(
             periodTypes,
             scheme?.Name ?? string.Empty,
             steps,
-            linkedCohorts);
+            linkedCohorts,
+            version.GetTrainingRequirements().Volumes.Select(x => new TrainingVolumeRequirementDto(x.Code, x.Label, x.Category, x.Hours, x.Mandatory)).ToArray(),
+            version.GetTrainingRequirements().Placements.Select(x => new TrainingPlacementRequirementDto(x.Code, x.Label, x.Hours, x.Mandatory, x.Objective)).ToArray(), blockers);
     }
 }
 

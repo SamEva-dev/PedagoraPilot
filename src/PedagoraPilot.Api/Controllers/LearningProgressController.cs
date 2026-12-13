@@ -20,10 +20,10 @@ public sealed class LearningProgressController(IMediator mediator) : ControllerB
     [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("referentials/{referentialVersionId:guid}/competencies")]
     [HasPermission(PedagoraPilotPermissionCodes.Administration.Manage)]
-    public Task<CompetencyDefinitionDto> CreateCompetency(Guid referentialVersionId, [FromBody] SaveCompetencyDefinitionRequest request, CancellationToken ct) => mediator.Send(new CreateCompetencyDefinitionCommand(referentialVersionId, request.ParentId, request.Code, request.Title, request.Kind, request.SortOrder, request.Active), ct);
+    public Task<CompetencyDefinitionDto> CreateCompetency(Guid referentialVersionId, [FromBody] SaveCompetencyDefinitionRequest request, CancellationToken ct) => mediator.Send(new CreateCompetencyDefinitionCommand(referentialVersionId, request.ParentId, request.Code, request.Title, request.Kind, request.SortOrder, request.Active, request.EvaluationCriteria), ct);
     [HttpPut("referentials/{referentialVersionId:guid}/competencies/{competencyDefinitionId:guid}")]
     [HasPermission(PedagoraPilotPermissionCodes.Administration.Manage)]
-    public Task<CompetencyDefinitionDto> UpdateCompetency(Guid referentialVersionId, Guid competencyDefinitionId, [FromBody] SaveCompetencyDefinitionRequest request, CancellationToken ct) => mediator.Send(new UpdateCompetencyDefinitionCommand(referentialVersionId, new CompetencyDefinitionId(competencyDefinitionId), request.ParentId, request.Code, request.Title, request.Kind, request.SortOrder, request.Active), ct);
+    public Task<CompetencyDefinitionDto> UpdateCompetency(Guid referentialVersionId, Guid competencyDefinitionId, [FromBody] SaveCompetencyDefinitionRequest request, CancellationToken ct) => mediator.Send(new UpdateCompetencyDefinitionCommand(referentialVersionId, new CompetencyDefinitionId(competencyDefinitionId), request.ParentId, request.Code, request.Title, request.Kind, request.SortOrder, request.Active, request.EvaluationCriteria), ct);
     [HttpDelete("referentials/{referentialVersionId:guid}/competencies/{competencyDefinitionId:guid}")]
     [HasPermission(PedagoraPilotPermissionCodes.Administration.Manage)]
     public Task<bool> DeleteCompetency(Guid referentialVersionId, Guid competencyDefinitionId, CancellationToken ct) => mediator.Send(new DeleteCompetencyDefinitionCommand(referentialVersionId, new CompetencyDefinitionId(competencyDefinitionId)), ct);

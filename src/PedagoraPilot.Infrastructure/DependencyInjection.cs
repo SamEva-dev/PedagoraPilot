@@ -75,6 +75,8 @@ public static class DependencyInjection
                 registry.Register<ProgramOfferingChangedDomainEvent>("pedagora.catalog.offering.changed.v1");
                 registry.Register<ReferentialVersionCreatedDomainEvent>("pedagora.catalog.referential-version.created.v1");
                 registry.Register<ReferentialVersionPublishedDomainEvent>("pedagora.catalog.referential-version.published.v1");
+                registry.Register<ReferentialModulesChangedDomainEvent>("pedagora.catalog.referential-version.modules-changed.v1");
+                registry.Register<ReferentialTrainingRequirementsChangedDomainEvent>("pedagora.catalog.referential-version.training-requirements-changed.v1");
                 registry.Register<DeaStructureChangedDomainEvent>("pedagora.catalog.referential-version.dea-structure-changed.v1");
                 registry.Register<CohortCreatedDomainEvent>("pedagora.training.cohort.created.v1");
                 registry.Register<CohortUpdatedDomainEvent>("pedagora.training.cohort.updated.v1");

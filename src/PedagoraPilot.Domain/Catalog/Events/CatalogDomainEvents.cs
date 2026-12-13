@@ -9,3 +9,7 @@ public sealed record ReferentialVersionCreatedDomainEvent(Guid ReferentialVersio
 public sealed record ReferentialVersionPublishedDomainEvent(Guid ReferentialVersionId, Guid ReferentialId) : DomainEvent;
 
 public sealed record DeaStructureChangedDomainEvent(Guid OrganizationId) : DomainEvent;
+
+public sealed record ReferentialModulesChangedDomainEvent(Guid OrganizationId) : DomainEvent;
+
+public sealed record ReferentialTrainingRequirementsChangedDomainEvent(Guid OrganizationId) : DomainEvent;

@@ -27,7 +27,7 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         await using var db = fixture.CreateContext();
         var organizationId = Guid.NewGuid();
         var family = ProgramFamily.Create($"F{Guid.NewGuid():N}"[..12], "Test family", "ph-book");
-        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, [], organizationId: organizationId);
+        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, ["skills"], organizationId: organizationId);
         var referential = Referential.Create(program.Id, $"R{Guid.NewGuid():N}"[..12], "Referential");
         var version = ReferentialVersion.CreateDraft(referential.Id, "1", null, new DateOnly(2026, 10, 1), 120, 0, 0, []);
         version.Publish(DateTime.UtcNow);
@@ -69,7 +69,7 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         await using var db = fixture.CreateContext();
         var organizationId = Guid.NewGuid();
         var family = ProgramFamily.Create($"F{Guid.NewGuid():N}"[..12], "Test family", "ph-book");
-        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, [], organizationId: organizationId);
+        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, ["skills"], organizationId: organizationId);
         var referential = Referential.Create(program.Id, $"R{Guid.NewGuid():N}"[..12], "Referential");
         var version = ReferentialVersion.CreateDraft(referential.Id, "1", null, new DateOnly(2026, 10, 1), 120, 0, 0, []);
         version.Publish(DateTime.UtcNow);
@@ -106,7 +106,7 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         await using var db = fixture.CreateContext();
         var organizationId = Guid.NewGuid();
         var family = ProgramFamily.Create($"F{Guid.NewGuid():N}"[..12], "Test family", "ph-book");
-        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, [], organizationId: organizationId);
+        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, ["skills"], organizationId: organizationId);
         var referential = Referential.Create(program.Id, $"R{Guid.NewGuid():N}"[..12], "Referential");
         var version = ReferentialVersion.CreateDraft(referential.Id, "1", null, new DateOnly(2026, 10, 1), 120, 0, 0, []);
         var definition = CompetencyDefinition.Create(version.Id, null, "CP1", "Original", CompetencyKind.Learning, 1);
@@ -142,7 +142,7 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         await using var seed = fixture.CreateContext();
         // Seed full graph, not an orphan version.
         var family = ProgramFamily.Create($"F{Guid.NewGuid():N}"[..12], "Test family", "ph-book");
-        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, [], organizationId: Guid.NewGuid());
+        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, ["skills"], organizationId: Guid.NewGuid());
         var referential = Referential.Create(program.Id, $"R{Guid.NewGuid():N}"[..12], "Referential");
         var version = ReferentialVersion.CreateDraft(referential.Id, "1", null, new DateOnly(2026, 10, 1), 120, 0, 0, []);
         seed.AddRange(family, program, referential, version);
@@ -182,7 +182,7 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
             family = ProgramFamily.Create("EMERGENCY_MEDICAL", "DEA fixture", "ph-book");
             db.ProgramFamilies.Add(family);
         }
-        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "DEA fixture", "desc", "ph-book", 801, [], organizationId: organizationId);
+        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "DEA fixture", "desc", "ph-book", 801, ["skills"], organizationId: organizationId);
         var referential = Referential.Create(program.Id, $"R{Guid.NewGuid():N}"[..12], "DEA fixture");
         var version = ReferentialVersion.CreateDraft(referential.Id, "1", null, new DateOnly(2027, 1, 1), 801, 0, 0, []);
         db.AddRange(program, referential, version);
@@ -197,7 +197,7 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         var structures = new DeaReferentialStructureRepository(db);
         var owner = new TestCurrentUser(organizationId);
         var save = new SaveDeaStructureDraftCommandHandler(structures, versions, referentials, offerings, sites, programs, families, owner);
-        var publish = new PublishReferentialVersionCommandHandler(referentials, versions, programs, families, structures, new CompetencyDefinitionRepository(db), owner);
+        var publish = new PublishReferentialVersionCommandHandler(referentials, versions, programs, families, structures, new CompetencyDefinitionRepository(db), offerings, sites, owner, new PedagogicalTopicRepository(db), new CertificationSchemeRepository(db));
         var read = new GetDeaStructureQueryHandler(structures, versions, referentials, offerings, sites, programs, families, owner);
         // Synthetic labels, regulatory numeric distribution. Never used as production seed.
         int[][] groups = [[1, 2, 3], [4, 5], [6, 7], [8, 9], [10, 11]];
@@ -309,7 +309,7 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         var refs = new ReferentialRepository(db);
         var versions = new ReferentialVersionRepository(db);
         var competencies = new CompetencyDefinitionRepository(db);
-        var create = new CreateProgramCommandHandler(families, programs, refs, versions, competencies, owner);
+        var create = new CreateProgramCommandHandler(families, programs, refs, versions, competencies, owner, new PedagogicalTopicRepository(db), new CertificationSchemeRepository(db), new DeaReferentialStructureRepository(db));
         var dto = await create.Handle(new(familyCode, $"P{Guid.NewGuid():N}"[..12], "QA formation", "desc", reference,
             "ph-book", 120, "draft", new[] { "skills" }, null), CancellationToken.None);
         await db.SaveChangesAsync();
@@ -322,7 +322,7 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         if (expectedRows > 0)
             rows.Where(x => x.ParentId.HasValue).Should().OnlyContain(x => rows.Any(p => x.ParentId.HasValue && p.Id == x.ParentId.Value && !p.ParentId.HasValue));
         var publish = new PublishReferentialVersionCommandHandler(refs, versions, programs, families,
-            new DeaReferentialStructureRepository(db), competencies, owner);
+            new DeaReferentialStructureRepository(db), competencies, new ProgramOfferingRepository(db), new TrainingSiteRepository(db), owner, new PedagogicalTopicRepository(db), new CertificationSchemeRepository(db));
         if (expectedRows == 0)
         {
             Func<Task> act = () => publish.Handle(new(draft.Id), CancellationToken.None);
@@ -330,12 +330,18 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         }
         else
         {
+            Func<Task> incomplete = () => publish.Handle(new(draft.Id), CancellationToken.None);
+            await incomplete.Should().ThrowAsync<ConflictApplicationException>().WithMessage(familyCode == "ROAD_EDUCATION" ? "REFERENTIAL_PUBLICATION_HOURS_INCOMPLETE" : "REFERENTIAL_PUBLICATION_IDENTITY_REQUIRED");
+            draft.SetRegulatoryIdentity("RNCP", null, "Fixture certifier", null, null, null, null, null, null);
+            draft.SetTrainingRequirements(new ReferentialTrainingRequirements([new("V1", "Fixture hours", "classroom", 120, true)], []));
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
             await publish.Handle(new(draft.Id), CancellationToken.None);
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
             var active = await db.ReferentialVersions.SingleAsync(x => x.Id == draft.Id);
             active.Status.Should().Be(ReferentialVersionStatus.Active);
-            var update = new UpdateProgramCommandHandler(families, programs, new ProgramOfferingRepository(db), refs, versions, competencies, owner);
+            var update = new UpdateProgramCommandHandler(families, programs, new ProgramOfferingRepository(db), refs, versions, competencies, owner, new PedagogicalTopicRepository(db), new CertificationSchemeRepository(db), new DeaReferentialStructureRepository(db));
             var command = new UpdateProgramCommand(dto.Id, familyCode, "QA updated", "desc", "RNCP41862 – V-next", "ph-book", 120, "draft", new[] { "skills" });
             await update.Handle(command, CancellationToken.None);
             await db.SaveChangesAsync();
@@ -361,7 +367,7 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
             db.ProgramFamilies.Add(family);
         }
         var organizationId = Guid.NewGuid();
-        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, [], organizationId: organizationId);
+        var program = TrainingProgram.Create(family.Id, $"P{Guid.NewGuid():N}"[..12], "Training", "desc", "ph-book", 120, ["skills"], organizationId: organizationId);
         var referential = Referential.Create(program.Id, $"R{Guid.NewGuid():N}"[..12], "Referential");
         var old = ReferentialVersion.CreateDraft(referential.Id, "old", "RNCP41862", new DateOnly(2026, 10, 1), 120, 0, 0, []);
         old.Publish(DateTime.UtcNow);
@@ -388,6 +394,69 @@ public sealed class TenantReferentialAccessRegressionTests(PostgresFixture fixtu
         (await db.CompetencyDefinitions.CountAsync(x => x.ReferentialVersionId == old.Id)).Should().Be(0);
         (await db.ReferentialVersions.SingleAsync(x => x.Id == created.Id)).Status.Should().Be(ReferentialVersionStatus.Draft);
         (await db.ReferentialVersions.SingleAsync(x => x.Id == old.Id)).Status.Should().Be(ReferentialVersionStatus.Active);
+    }
+
+    [Fact]
+    public async Task Custom_program_starts_in_draft_and_edit_preserves_published_version()
+    {
+        await using var db = fixture.CreateContext();
+        var organizationId = Guid.NewGuid();
+        var family = ProgramFamily.Create($"F{Guid.NewGuid():N}"[..12], "Custom fixture", "ph-book");
+        db.ProgramFamilies.Add(family);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var owner = new TestCurrentUser(organizationId);
+        var programs = new TrainingProgramRepository(db);
+        var families = new ProgramFamilyRepository(db);
+        var refs = new ReferentialRepository(db);
+        var versions = new ReferentialVersionRepository(db);
+        var competencies = new CompetencyDefinitionRepository(db);
+        var offerings = new ProgramOfferingRepository(db);
+        var sites = new TrainingSiteRepository(db);
+        var create = new CreateProgramCommandHandler(families, programs, refs, versions, competencies, owner, new PedagogicalTopicRepository(db), new CertificationSchemeRepository(db), new DeaReferentialStructureRepository(db));
+        var dto = await create.Handle(new(family.Code, $"P{Guid.NewGuid():N}"[..12], "Custom course", "desc", "V1",
+            "ph-book", 120, "draft", new[] { "skills", "planning" }, null), CancellationToken.None);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var rf = await db.Referentials.SingleAsync(x => x.ProgramId == dto.Id);
+        var first = await db.ReferentialVersions.SingleAsync(x => x.ReferentialId == rf.Id);
+        first.Status.Should().Be(ReferentialVersionStatus.Draft);
+        (await db.CompetencyDefinitions.CountAsync(x => x.ReferentialVersionId == first.Id)).Should().Be(0);
+        var denied = new PublishReferentialVersionCommandHandler(refs, versions, programs, families,
+            new DeaReferentialStructureRepository(db), competencies, offerings, sites,
+            new TestCurrentUser(organizationId, restricted: true), new PedagogicalTopicRepository(db), new CertificationSchemeRepository(db));
+        Func<Task> deniedPublish = () => denied.Handle(new(first.Id), CancellationToken.None);
+        await deniedPublish.Should().ThrowAsync<ForbiddenApplicationException>();
+        db.ChangeTracker.Clear();
+        // Author a minimal custom curriculum before the explicit publication.
+        db.CompetencyDefinitions.Add(CompetencyDefinition.Create(first.Id, null, "CUSTOM-C01", "Fixture competency", CompetencyKind.Professional, 1));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var publish = new PublishReferentialVersionCommandHandler(refs, versions, programs, families,
+            new DeaReferentialStructureRepository(db), competencies, offerings, sites, owner, new PedagogicalTopicRepository(db), new CertificationSchemeRepository(db));
+        await publish.Handle(new(first.Id), CancellationToken.None);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var update = new UpdateProgramCommandHandler(families, programs, offerings, refs, versions, competencies, owner, new PedagogicalTopicRepository(db), new CertificationSchemeRepository(db), new DeaReferentialStructureRepository(db));
+        await update.Handle(new(dto.Id, family.Code, "Custom course updated", "desc", "V2", "ph-book", 130,
+            "draft", new[] { "skills" }), CancellationToken.None);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var rows = await db.ReferentialVersions.Where(x => x.ReferentialId == rf.Id).ToArrayAsync();
+        rows.Should().HaveCount(2);
+        rows.Should().ContainSingle(x => x.Id == first.Id && x.Status == ReferentialVersionStatus.Active && x.EffectiveTo == null);
+        rows.Should().ContainSingle(x => x.VersionLabel == "V2" && x.Status == ReferentialVersionStatus.Draft);
+        var versionCreator = new CreateReferentialVersionCommandHandler(refs, versions, programs, families,
+            new DeaReferentialStructureRepository(db), owner, offerings, sites, competencies,
+            new PedagogicalTopicRepository(db), new WorkplaceActivityDefinitionRepository(db),
+            new WorkplaceDocumentRequirementRepository(db), new CertificationSchemeRepository(db));
+        var command = new CreateReferentialVersionCommand(rf.Id, "V3", null, new DateOnly(2027, 1, 1),
+            130, 0, 0, new[] { "skills" }, null, null, Publish: true);
+        Func<Task> combined = () => versionCreator.Handle(command, CancellationToken.None);
+        await combined.Should().ThrowAsync<ConflictApplicationException>().WithMessage(ErrorKeys.ReferentialReviewRequired);
+        Func<Task> combinedClone = () => versionCreator.Handle(command with { SourceVersionId = first.Id }, CancellationToken.None);
+        await combinedClone.Should().ThrowAsync<ConflictApplicationException>().WithMessage(ErrorKeys.ReferentialCloneDraftRequired);
+        (await db.ReferentialVersions.CountAsync(x => x.ReferentialId == rf.Id)).Should().Be(2);
     }
 
     private sealed class TestCurrentUser(Guid organizationId, bool restricted = false, Guid? siteId = null, Guid? programId = null) : ICurrentUser

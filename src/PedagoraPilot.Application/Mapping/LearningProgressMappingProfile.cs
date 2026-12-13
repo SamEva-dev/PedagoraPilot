@@ -26,6 +26,7 @@ public sealed record CompetencyDefinitionReadModel
     public CompetencyKind Kind { get; init; }
     public int SortOrder { get; init; }
     public bool Active { get; init; }
+    public string? EvaluationCriteria { get; init; }
 }
 
 public sealed record LearnerCompetencyRecordReadModel

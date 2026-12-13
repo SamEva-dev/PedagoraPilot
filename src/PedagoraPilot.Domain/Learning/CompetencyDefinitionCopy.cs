@@ -25,7 +25,7 @@ public static class CompetencyDefinitionCopy
             CompetencyDefinitionId? parent = row.ParentId.HasValue ? copied[row.ParentId.Value].Id : null;
             // External keys may be used as identities by older clients. Never duplicate them.
             copied.Add(row.Id, CompetencyDefinition.Create(targetVersionId, parent, row.Code, row.Title,
-                row.Kind, row.SortOrder, row.Active));
+                row.Kind, row.SortOrder, row.Active, evaluationCriteria: row.EvaluationCriteria));
         }
         return copied.Values.ToArray();
     }

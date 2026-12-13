@@ -30,7 +30,7 @@ public sealed class UnitOfWork : IUnitOfWork
     {
         // A nested transaction could silently run under weaker isolation. Each saga phase has its own scope.
         if (_dbContext.Database.CurrentTransaction is not null)
-            throw new InvalidOperationException("Ownership transfer requires a fresh transaction.");
+            throw new InvalidOperationException("Serializable operations require a fresh transaction.");
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
         var result = await operation(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

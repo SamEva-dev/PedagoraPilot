@@ -1,7 +1,11 @@
 namespace PedagoraPilot.Contracts.Certification;
 public sealed record CertificationUnitDto(Guid Id, string Code, string Title, int SortOrder);
 public sealed record CertificationStepDto(Guid Id, Guid? UnitId, string Code, string Title, string Kind, int DurationMinutes, int SortOrder);
-public sealed record CertificationSchemeDto(Guid Id, Guid ReferentialVersionId, string Code, string Name, string Status, DateOnly? EffectiveFrom, DateOnly? EffectiveTo, IReadOnlyCollection<CertificationUnitDto> Units, IReadOnlyCollection<CertificationStepDto> Steps);
+public sealed record CertificationSchemeDto(Guid Id, Guid ReferentialVersionId, string Code, string Name, string Status, DateOnly? EffectiveFrom, DateOnly? EffectiveTo, IReadOnlyCollection<CertificationUnitDto> Units, IReadOnlyCollection<CertificationStepDto> Steps)
+{
+    public long Version { get; init; }
+}
+
 public sealed record CertificationExamSessionDto(Guid Id, Guid OrganizationId, Guid SiteId, Guid CohortId, Guid SchemeId, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string? Venue, string Status)
 {
     public DateTimeOffset? JuryAccessValidFromUtc { get; init; }
@@ -30,3 +34,6 @@ public sealed record CreateCertificationSchemeRequest(Guid ReferentialVersionId,
 public sealed record AddCertificationUnitRequest(string Code, string Title, int SortOrder);
 public sealed record AddCertificationStepRequest(Guid? UnitId, string Code, string Title, string Kind, int DurationMinutes, int SortOrder);
 public sealed record PublishCertificationSchemeRequest(DateOnly EffectiveFrom, DateOnly? EffectiveTo);
+
+public sealed record UpdateCertificationUnitRequest(string Code, string Title, int SortOrder, long ExpectedVersion);
+public sealed record UpdateCertificationStepRequest(Guid? UnitId, string Code, string Title, string Kind, int DurationMinutes, int SortOrder, long ExpectedVersion);

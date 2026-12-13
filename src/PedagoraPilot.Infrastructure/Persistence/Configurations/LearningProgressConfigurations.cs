@@ -16,6 +16,7 @@ public sealed class CompetencyDefinitionConfiguration : IEntityTypeConfiguration
         b.Property(x => x.Title).HasMaxLength(300).IsRequired();
         b.Property(x => x.Kind).HasConversion<string>().HasMaxLength(40);
         b.Property(x => x.ExternalKey).HasMaxLength(120);
+        b.Property(x => x.EvaluationCriteria).HasMaxLength(8000);
         b.HasIndex(x => new { x.ReferentialVersionId, x.Code }).IsUnique();
         b.Ignore(x => x.DomainEvents);
     }

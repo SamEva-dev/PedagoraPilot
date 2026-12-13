@@ -49,6 +49,9 @@ public sealed record CreateReferentialVersionRequest(string Version, string? Cer
 public sealed record ReferentialCompetencyDetailDto(Guid Id, Guid? ParentId, string Code, string Title, string Kind, int SortOrder);
 public sealed record ReferentialCertificationStepDetailDto(Guid Id, string Code, string Title, string Kind, int DurationMinutes, int SortOrder);
 public sealed record ReferentialLinkedCohortDto(Guid Id, string Key, string Name, string SiteName, DateOnly StartDate, DateOnly EndDate, int StudentCount, string Status);
-public sealed record ReferentialVersionDetailsDto(Guid VersionId, int TopicCount, IReadOnlyCollection<ReferentialCompetencyDetailDto> Competencies, IReadOnlyCollection<string> WorkplacePeriodTypes, string CertificationSchemeName, IReadOnlyCollection<ReferentialCertificationStepDetailDto> CertificationSteps, IReadOnlyCollection<ReferentialLinkedCohortDto> LinkedCohorts);
+public sealed record ReferentialVersionDetailsDto(Guid VersionId, int TopicCount, IReadOnlyCollection<ReferentialCompetencyDetailDto> Competencies, IReadOnlyCollection<string> WorkplacePeriodTypes, string CertificationSchemeName, IReadOnlyCollection<ReferentialCertificationStepDetailDto> CertificationSteps, IReadOnlyCollection<ReferentialLinkedCohortDto> LinkedCohorts,
+    IReadOnlyCollection<TrainingVolumeRequirementDto>? Volumes = null, IReadOnlyCollection<TrainingPlacementRequirementDto>? Placements = null, IReadOnlyCollection<string>? PublicationBlockers = null);
+public sealed record TrainingVolumeRequirementDto(string Code, string Label, string Category, int Hours, bool Mandatory);
+public sealed record TrainingPlacementRequirementDto(string Code, string Label, int Hours, bool Mandatory, string? Objective);
 
 public sealed record AssignProgramResponsibleRequest(Guid AuthGateUserId);

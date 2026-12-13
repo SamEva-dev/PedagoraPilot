@@ -211,14 +211,15 @@ public sealed class PedagoraPilotDbContext : DbContext
         foreach (var e in referentialVersions)
         {
             var id = e.Entity.Id;
-            // Versions have immutable capabilities: archiving/publishing a version
-            // must never rewrite its capability rows from an unloaded collection.
-            if (e.State == EntityState.Modified) continue;
-            ReferentialVersionCapabilities.RemoveRange(ReferentialVersionCapabilities.Where(x => x.ReferentialVersionId == id));
-            if (e.State == EntityState.Deleted) continue;
-
-            var capabilities = e.Entity.Capabilities.Distinct().ToArray();
-            foreach (var c in capabilities)
+            // Only explicit draft edits may change the snapshot's capabilities.
+            if (e.State == EntityState.Modified && !e.Entity.CapabilitiesChanged) continue;
+            var existing = ReferentialVersionCapabilities.Where(x => x.ReferentialVersionId == id).ToList();
+            if (e.State == EntityState.Deleted) { ReferentialVersionCapabilities.RemoveRange(existing); continue; }
+            var desired = e.Entity.Capabilities.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var desiredSet = desired.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var existingSet = existing.Select(x => x.CapabilityCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            ReferentialVersionCapabilities.RemoveRange(existing.Where(x => !desiredSet.Contains(x.CapabilityCode)));
+            foreach (var c in desired.Where(x => !existingSet.Contains(x)))
                 ReferentialVersionCapabilities.Add(new ReferentialVersionCapabilityRow { ReferentialVersionId = id, CapabilityCode = c });
         }
     }

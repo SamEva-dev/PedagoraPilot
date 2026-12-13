@@ -91,6 +91,17 @@ public sealed class ReferentialVersionConfiguration : IEntityTypeConfiguration<R
         b.Property(x => x.ReferentialId).HasColumnName("referential_id");
         b.Property(x => x.VersionLabel).HasColumnName("version_label").HasMaxLength(160);
         b.Property(x => x.CertificationCode).HasColumnName("certification_code").HasMaxLength(80);
+        b.Property(x => x.Registry).HasColumnName("registry").HasMaxLength(80);
+        b.Property(x => x.QualificationLevel).HasColumnName("qualification_level").HasMaxLength(80);
+        b.Property(x => x.Certifier).HasColumnName("certifier").HasMaxLength(240);
+        b.Property(x => x.NsfCode).HasColumnName("nsf_code").HasMaxLength(80);
+        b.Property(x => x.Formacode).HasColumnName("formacode").HasMaxLength(80);
+        b.Property(x => x.PreviousCertificationCode).HasColumnName("previous_certification_code").HasMaxLength(80);
+        b.Property(x => x.OfficialSource).HasColumnName("official_source").HasMaxLength(1000);
+        b.Property(x => x.TrainingRequirementsJson).HasColumnName("training_requirements_json").HasColumnType("jsonb");
+        b.Property(x => x.RegulatoryFrom).HasColumnName("regulatory_from");
+        b.Property(x => x.RegulatoryTo).HasColumnName("regulatory_to");
+
         b.Property(x => x.Status).HasConversion<string>().HasColumnName("status").HasMaxLength(32);
         b.Property(x => x.EffectiveFrom).HasColumnName("effective_from");
         b.Property(x => x.EffectiveTo).HasColumnName("effective_to");
@@ -105,6 +116,7 @@ public sealed class ReferentialVersionConfiguration : IEntityTypeConfiguration<R
         b.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
         b.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken();
         b.Ignore(x => x.Capabilities);
+        b.Ignore(x => x.CapabilitiesChanged);
         b.Ignore("_capabilities");
     }
 }

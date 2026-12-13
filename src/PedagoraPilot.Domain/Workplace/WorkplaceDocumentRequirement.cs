@@ -44,6 +44,13 @@ public sealed class WorkplaceDocumentRequirement : AggregateRoot<WorkplaceDocume
         return copy;
     }
 
+    public void UpdateDefinition(string title, bool mandatory, int sortOrder)
+    {
+        Title = Required(title, "WORKPLACE_DOCUMENT_TITLE_REQUIRED");
+        Mandatory = mandatory; SortOrder = sortOrder; Active = true;
+        UpdatedAtUtc = DateTime.UtcNow; Version++;
+    }
+
     private static string Required(string? v, string k)
     {
         if (string.IsNullOrWhiteSpace(v))

@@ -13,7 +13,7 @@ namespace PedagoraPilot.Application.Catalog.Referentials;
 // Transactional command: the standard UnitOfWorkBehavior commits both the state change
 // and append-only audit entry together. This route is NOT part of the normal learner UI.
 public sealed record ArchiveReferentialVersionCommand(Guid VersionId, string ExpectedVersionLabel, string Reason, DateOnly EffectiveTo)
-    : ICommand<ReferentialVersionDto>;
+    : ICommand<ReferentialVersionDto>, ISerializableTransactionalRequest;
 
 public sealed class ArchiveReferentialVersionCommandHandler(
     IReferentialVersionRepository versions,

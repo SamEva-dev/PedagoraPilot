@@ -16,23 +16,40 @@ public sealed class CertificationController(IMediator mediator) : ControllerBase
     [HttpGet("schemes")]
     [HasPermission(PedagoraPilotPermissionCodes.Certification.View)]
     public Task<IReadOnlyCollection<CertificationSchemeDto>> Schemes([FromQuery] Guid? referentialVersionId, CancellationToken ct) => mediator.Send(new GetCertificationSchemesQuery(referentialVersionId), ct);
-    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("schemes")]
     [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
     public Task<CertificationSchemeDto> CreateScheme(CreateCertificationSchemeRequest r, CancellationToken ct) =>
         mediator.Send(new CreateCertificationSchemeCommand(r.ReferentialVersionId, r.Code, r.Name), ct);
 
-    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("schemes/{id:guid}/units")]
     [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
     public Task<CertificationSchemeDto> AddUnit(Guid id, AddCertificationUnitRequest r, CancellationToken ct) =>
         mediator.Send(new AddCertificationUnitCommand(new CertificationSchemeId(id), r.Code, r.Title, r.SortOrder), ct);
 
-    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("schemes/{id:guid}/steps")]
     [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
     public Task<CertificationSchemeDto> AddStep(Guid id, AddCertificationStepRequest r, CancellationToken ct) =>
         mediator.Send(new AddCertificationStepCommand(new CertificationSchemeId(id), r.UnitId, r.Code, r.Title, r.Kind, r.DurationMinutes, r.SortOrder), ct);
+
+    [HttpPut("schemes/{id:guid}/units/{unitId:guid}")]
+    [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
+    public Task<CertificationSchemeDto> UpdateUnit(Guid id, Guid unitId, UpdateCertificationUnitRequest r, CancellationToken ct) =>
+        mediator.Send(new UpdateCertificationUnitCommand(new CertificationSchemeId(id), unitId, r), ct);
+
+    [HttpDelete("schemes/{id:guid}/units/{unitId:guid}")]
+    [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
+    public Task<CertificationSchemeDto> RemoveUnit(Guid id, Guid unitId, [FromQuery] long expectedVersion, CancellationToken ct) =>
+        mediator.Send(new RemoveCertificationUnitCommand(new CertificationSchemeId(id), unitId, expectedVersion), ct);
+
+    [HttpPut("schemes/{id:guid}/steps/{stepId:guid}")]
+    [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
+    public Task<CertificationSchemeDto> UpdateStep(Guid id, Guid stepId, UpdateCertificationStepRequest r, CancellationToken ct) =>
+        mediator.Send(new UpdateCertificationStepCommand(new CertificationSchemeId(id), stepId, r), ct);
+
+    [HttpDelete("schemes/{id:guid}/steps/{stepId:guid}")]
+    [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
+    public Task<CertificationSchemeDto> RemoveStep(Guid id, Guid stepId, [FromQuery] long expectedVersion, CancellationToken ct) =>
+        mediator.Send(new RemoveCertificationStepCommand(new CertificationSchemeId(id), stepId, expectedVersion), ct);
 
     [HttpPost("schemes/{id:guid}/publish")]
     [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
@@ -59,7 +76,6 @@ public sealed class CertificationController(IMediator mediator) : ControllerBase
     public Task<IReadOnlyCollection<CertificationCandidateDto>> MyJuryCandidates(Guid id, CancellationToken ct) =>
         mediator.Send(new GetCertificationCandidatesQuery(new CertificationExamSessionId(id)), ct);
 
-    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("sessions")]
     [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
     public Task<CertificationExamSessionDto> Create(CreateCertificationExamSessionRequest r, CancellationToken ct) => mediator.Send(new CreateCertificationExamSessionCommand(new CohortId(r.CohortId), new CertificationSchemeId(r.SchemeId), r.Title, r.StartsAtUtc, r.EndsAtUtc, r.Venue), ct);
@@ -69,7 +85,6 @@ public sealed class CertificationController(IMediator mediator) : ControllerBase
     [HttpPost("sessions/{id:guid}/start")]
     [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
     public Task<CertificationExamSessionDto> Start(Guid id, CancellationToken ct) => mediator.Send(new StartCertificationExamSessionCommand(new CertificationExamSessionId(id)), ct);
-    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("sessions/{id:guid}/candidates/from-cohort")]
     [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
     public Task<int> RegisterCandidates(Guid id, CancellationToken ct) => mediator.Send(new RegisterCohortCandidatesCommand(new CertificationExamSessionId(id)), ct);
@@ -80,7 +95,6 @@ public sealed class CertificationController(IMediator mediator) : ControllerBase
     [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
     public Task<IReadOnlyCollection<JuryAssignmentDto>> JuryAssignments(Guid id, CancellationToken ct) =>
         mediator.Send(new GetCertificationJuryAssignmentsQuery(new CertificationExamSessionId(id)), ct);
-    [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]
     [HttpPost("sessions/{id:guid}/jury")]
     [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
     public Task<JuryAssignmentDto> AssignJury(Guid id, AssignJuryRequest r, CancellationToken ct) => mediator.Send(new AssignJuryCommand(new CertificationExamSessionId(id), r.AuthGateUserId, r.DisplayName, r.Role), ct);

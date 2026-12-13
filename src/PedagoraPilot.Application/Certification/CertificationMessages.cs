@@ -23,3 +23,8 @@ public sealed record CreateCertificationSchemeCommand(Guid ReferentialVersionId,
 public sealed record AddCertificationUnitCommand(CertificationSchemeId SchemeId, string Code, string Title, int SortOrder) : ICommand<CertificationSchemeDto>;
 public sealed record AddCertificationStepCommand(CertificationSchemeId SchemeId, Guid? UnitId, string Code, string Title, string Kind, int DurationMinutes, int SortOrder) : ICommand<CertificationSchemeDto>;
 public sealed record PublishCertificationSchemeCommand(CertificationSchemeId SchemeId, DateOnly EffectiveFrom, DateOnly? EffectiveTo) : ICommand<CertificationSchemeDto>;
+
+public sealed record UpdateCertificationUnitCommand(CertificationSchemeId SchemeId, Guid UnitId, UpdateCertificationUnitRequest Request) : ICommand<CertificationSchemeDto>;
+public sealed record UpdateCertificationStepCommand(CertificationSchemeId SchemeId, Guid StepId, UpdateCertificationStepRequest Request) : ICommand<CertificationSchemeDto>;
+public sealed record RemoveCertificationUnitCommand(CertificationSchemeId SchemeId, Guid UnitId, long ExpectedVersion) : ICommand<CertificationSchemeDto>;
+public sealed record RemoveCertificationStepCommand(CertificationSchemeId SchemeId, Guid StepId, long ExpectedVersion) : ICommand<CertificationSchemeDto>;

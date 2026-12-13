@@ -15,7 +15,7 @@ public sealed class CreateProgramCommandHandler(
     IReferentialRepository referentials,
     IReferentialVersionRepository versions,
     ICompetencyDefinitionRepository competencies,
-    ICurrentUser current) : IRequestHandler<CreateProgramCommand, TrainingProgramDto>
+    ICurrentUser current, IPedagogicalTopicRepository topics, ICertificationSchemeRepository schemes, IDeaReferentialStructureRepository structures) : IRequestHandler<CreateProgramCommand, TrainingProgramDto>
 {
     public async Task<TrainingProgramDto> Handle(CreateProgramCommand r, CancellationToken ct)
     {
@@ -28,7 +28,7 @@ public sealed class CreateProgramCommandHandler(
         await programs.AddAsync(p, ct);
 
         // A tenant-created formation must own its referential immediately.
-        // For road/DEA families publication is an explicit subsequent step.
+        // Publication is a separate, explicitly authorized step for every family.
         var referential = Referential.Create(p.Id, p.Code.Value, p.Name);
         await referentials.AddAsync(referential, ct);
         var (versionLabel, certificationCode) = ReferentialVersionText.Parse(r.ReferenceVersion);
@@ -42,11 +42,12 @@ public sealed class CreateProgramCommandHandler(
             0,
             p.Capabilities);
         // A recognised road certification gets a populated draft. Unknown curricula
-        // must be configured manually, not published as empty active versions.
-        if (RoadReferentialInitialization.RequiresReview(family.Code))
-            await RoadReferentialInitialization.SeedNewDraftAsync(version, family.Code, competencies, ct);
-        else if (!string.Equals(family.Code, "EMERGENCY_MEDICAL", StringComparison.OrdinalIgnoreCase))
-            version.Publish(DateTime.UtcNow);
+        // stay in draft for manual authoring and explicit publication.
+        await RoadReferentialInitialization.SeedNewDraftAsync(version, family.Code, competencies, ct);
+        await EcsrTemplateInitialization.FillAsync(version, family.Code, version.Capabilities, topics, schemes, ct);
+        await MotorcycleTemplateInitialization.FillAsync(version, family.Code, version.Capabilities, schemes, ct);
+        await HeavyVehicleTemplateInitialization.FillAsync(version, family.Code, version.Capabilities, schemes, ct);
+        await DeaTemplateInitialization.FillAsync(version, family.Code, p.OrganizationId, structures, ct);
         await versions.AddAsync(version, ct);
 
         return ProgramDtoFactory.Create(p, family.Code, [], ReferentialVersionText.Display(version))
@@ -61,7 +62,7 @@ public sealed class UpdateProgramCommandHandler(
     IReferentialRepository referentials,
     IReferentialVersionRepository versions,
     ICompetencyDefinitionRepository competencies,
-    ICurrentUser current) : IRequestHandler<UpdateProgramCommand, TrainingProgramDto>
+    ICurrentUser current, IPedagogicalTopicRepository topics, ICertificationSchemeRepository schemes, IDeaReferentialStructureRepository structures) : IRequestHandler<UpdateProgramCommand, TrainingProgramDto>
 {
     public async Task<TrainingProgramDto> Handle(UpdateProgramCommand r, CancellationToken ct)
     {
@@ -97,14 +98,12 @@ public sealed class UpdateProgramCommandHandler(
                     throw new ConflictApplicationException(ErrorKeys.ReferentialVersionAlreadyExists);
                 var next = ReferentialVersion.CreateDraft(referential.Id, versionLabel, certificationCode,
                     DateOnly.FromDateTime(DateTime.UtcNow), p.DurationHours, 0, 0, p.Capabilities);
-                if (RoadReferentialInitialization.RequiresReview(family.Code))
-                    await RoadReferentialInitialization.SeedNewDraftAsync(next, family.Code, competencies, ct);
-                else if (!string.Equals(family.Code, "EMERGENCY_MEDICAL", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (active is not null) active.Archive(DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1));
-                    next.Publish(DateTime.UtcNow);
-                    displayVersion = ReferentialVersionText.Display(next);
-                }
+                // Keep the previous published version intact until explicit publication.
+                await RoadReferentialInitialization.SeedNewDraftAsync(next, family.Code, competencies, ct);
+                await EcsrTemplateInitialization.FillAsync(next, family.Code, next.Capabilities, topics, schemes, ct);
+                await MotorcycleTemplateInitialization.FillAsync(next, family.Code, next.Capabilities, schemes, ct);
+                await HeavyVehicleTemplateInitialization.FillAsync(next, family.Code, next.Capabilities, schemes, ct);
+                await DeaTemplateInitialization.FillAsync(next, family.Code, p.OrganizationId, structures, ct);
                 await versions.AddAsync(next, ct);
                 displayVersion ??= ReferentialVersionText.Display(next);
             }

@@ -919,6 +919,11 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                         .HasColumnType("character varying(80)")
                         .HasColumnName("certification_code");
 
+                    b.Property<string>("Certifier")
+                        .HasMaxLength(240)
+                        .HasColumnType("character varying(240)")
+                        .HasColumnName("certifier");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
@@ -936,18 +941,56 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                         .HasColumnType("character varying(140)")
                         .HasColumnName("external_key");
 
+                    b.Property<string>("Formacode")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("formacode");
+
                     b.Property<string>("NotesKey")
                         .HasMaxLength(220)
                         .HasColumnType("character varying(220)")
                         .HasColumnName("notes_key");
 
+                    b.Property<string>("NsfCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("nsf_code");
+
+                    b.Property<string>("OfficialSource")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("official_source");
+
+                    b.Property<string>("PreviousCertificationCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("previous_certification_code");
+
                     b.Property<DateTime?>("PublishedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("published_at_utc");
 
+                    b.Property<string>("QualificationLevel")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("qualification_level");
+
                     b.Property<Guid>("ReferentialId")
                         .HasColumnType("uuid")
                         .HasColumnName("referential_id");
+
+                    b.Property<string>("Registry")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("registry");
+
+                    b.Property<DateOnly?>("RegulatoryFrom")
+                        .HasColumnType("date")
+                        .HasColumnName("regulatory_from");
+
+                    b.Property<DateOnly?>("RegulatoryTo")
+                        .HasColumnType("date")
+                        .HasColumnName("regulatory_to");
 
                     b.Property<int>("RequiredDocumentCount")
                         .HasColumnType("integer")
@@ -966,6 +1009,10 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                     b.Property<int>("TotalHours")
                         .HasColumnType("integer")
                         .HasColumnName("total_hours");
+
+                    b.Property<string>("TrainingRequirementsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("training_requirements_json");
 
                     b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -1757,6 +1804,10 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EvaluationCriteria")
+                        .HasMaxLength(8000)
+                        .HasColumnType("character varying(8000)");
 
                     b.Property<string>("ExternalKey")
                         .HasMaxLength(120)
