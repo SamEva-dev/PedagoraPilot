@@ -73,8 +73,8 @@ public static class OrganizationOnboardingPolicy
         var ready = missing.Count == 0 && (!requireSiret || (organization.SiretCheckStatus == "Verified" && organization.SiretCheckedValue == organization.Siret))
             && (!requireNda || (organization.NdaCheckStatus == "Verified" && organization.NdaCheckedValue == organization.TrainingDeclarationNumber && organization.NdaCheckedSiret == organization.Siret));
         return new(organization.Id, ready, options.RequireCompleteProfile, requireSiret, requireNda, missing,
-            organization.SiretCheckStatus, organization.SiretCheckedAtUtc, organization.NdaCheckStatus,
-            organization.NdaCheckedAtUtc, "Recherche d’entreprises (Sirene)", "DGEFP – Liste publique des organismes de formation");
+            string.IsNullOrWhiteSpace(organization.Siret) ? "Missing" : organization.SiretCheckStatus, string.IsNullOrWhiteSpace(organization.Siret) ? null : organization.SiretCheckedAtUtc,
+            string.IsNullOrWhiteSpace(organization.TrainingDeclarationNumber) ? "Missing" : organization.NdaCheckStatus, string.IsNullOrWhiteSpace(organization.TrainingDeclarationNumber) ? null : organization.NdaCheckedAtUtc, "Recherche d’entreprises (Sirene)", "DGEFP – Liste publique des organismes de formation");
     }
 }
 
@@ -99,6 +99,13 @@ public sealed class VerifyOrganizationRegistriesCommandHandler(IOrganizationRepo
         if (organization.Version != request.ExpectedVersion) throw new ConflictApplicationException(ErrorKeys.ConcurrencyConflict);
         var status = OrganizationOnboardingPolicy.Evaluate(organization, options);
         if (!status.RequireSiretVerification && !status.RequireTrainingDeclarationVerification) return status;
+        // Do not call external registries or persist a negative result for missing identifiers.
+        if ((status.RequireSiretVerification || status.RequireTrainingDeclarationVerification) && string.IsNullOrWhiteSpace(organization.Siret))
+            throw new ValidationApplicationException("ORGANIZATION_SIRET_REQUIRED");
+        if (status.RequireTrainingDeclarationVerification && string.IsNullOrWhiteSpace(organization.TrainingDeclarationNumber))
+            throw new ValidationApplicationException("ORGANIZATION_NDA_REQUIRED");
+        OrganizationContactValidation.Validate(organization.CountryCode, null, null, null, null, organization.Siret,
+            status.RequireTrainingDeclarationVerification ? organization.TrainingDeclarationNumber : null);
         string? siret = status.RequireSiretVerification ? await verifier.VerifySiretAsync(organization.Siret, ct) : null;
         string? nda = status.RequireTrainingDeclarationVerification ? await verifier.VerifyNdaAsync(organization.Siret, organization.TrainingDeclarationNumber, ct) : null;
         organization.RecordRegistryChecks(siret, nda);

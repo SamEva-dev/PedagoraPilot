@@ -161,6 +161,57 @@ public sealed class OrganizationAdministrationSprintS05Tests
         org.Version.Should().Be(before);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Registry_requirements_are_independent_and_missing_identifiers_never_call_registry(bool siret, bool nda)
+    {
+        var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
+        var options = new OrganizationOnboardingOptions { RequireCompleteProfile = false, RequireSiretVerification = siret, RequireTrainingDeclarationVerification = nda };
+        var verifier = new RegistrySpy();
+        var handler = new VerifyOrganizationRegistriesCommandHandler(new OrgRepository(org), new User(org.Id), options, verifier);
+        var before = org.Version;
+        var status = OrganizationOnboardingPolicy.Evaluate(org, options);
+        status.Ready.Should().Be(!siret && !nda);
+        status.MissingFields.Contains("siret").Should().Be(siret || nda);
+        status.MissingFields.Contains("trainingDeclarationNumber").Should().Be(nda);
+        status.SiretStatus.Should().Be("Missing");
+        status.NdaStatus.Should().Be("Missing");
+        if (siret || nda)
+        {
+            var action = () => handler.Handle(new VerifyOrganizationRegistriesCommand(org.Id, before), CancellationToken.None);
+            (await action.Should().ThrowAsync<ValidationApplicationException>()).Which.ErrorKey.Should().Be("ORGANIZATION_SIRET_REQUIRED");
+        }
+        else await handler.Handle(new VerifyOrganizationRegistriesCommand(org.Id, before), CancellationToken.None);
+        verifier.Calls.Should().Be(0);
+        org.Version.Should().Be(before);
+    }
+
+    [Fact]
+    public async Task Missing_required_nda_does_not_trigger_even_siret_verification()
+    {
+        var org = Organization.Provision(Guid.NewGuid(), "ORG-S05", "Centre S05", "FR", "owner@domain.test", null);
+        var options = new OrganizationOnboardingOptions { RequireSiretVerification = true, RequireTrainingDeclarationVerification = true };
+        var update = new UpdateOrganizationAdministrationCommandHandler(new OrgRepository(org), new User(org.Id), options);
+        await update.Handle(new UpdateOrganizationAdministrationCommand(org.Id, Request(org.Version) with { Siret = "73282932000074" }), CancellationToken.None);
+        var verifier = new RegistrySpy();
+        var handler = new VerifyOrganizationRegistriesCommandHandler(new OrgRepository(org), new User(org.Id), options, verifier);
+        var before = org.Version;
+        var action = () => handler.Handle(new VerifyOrganizationRegistriesCommand(org.Id, before), CancellationToken.None);
+        (await action.Should().ThrowAsync<ValidationApplicationException>()).Which.ErrorKey.Should().Be("ORGANIZATION_NDA_REQUIRED");
+        verifier.Calls.Should().Be(0);
+        org.Version.Should().Be(before);
+    }
+
+    private sealed class RegistrySpy : IOrganizationRegistryVerifier
+    {
+        public int Calls { get; private set; }
+        public Task<string> VerifySiretAsync(string siret, CancellationToken ct) { Calls++; return Task.FromResult("Verified"); }
+        public Task<string> VerifyNdaAsync(string siret, string nda, CancellationToken ct) { Calls++; return Task.FromResult("Verified"); }
+    }
+
     private static UpdateOrganizationAdministrationRequest Request(uint? expectedVersion) => new(
         "Centre S05", "S05", "", "", "", "", "", "FR", "owner@domain.test", "", "", "",
         "#1456A0", "#F59E0B", "", "Centre", false, true, ["planning"],
