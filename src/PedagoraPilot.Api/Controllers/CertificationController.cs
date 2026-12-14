@@ -21,6 +21,26 @@ public sealed class CertificationController(IMediator mediator) : ControllerBase
     public Task<CertificationSchemeDto> CreateScheme(CreateCertificationSchemeRequest r, CancellationToken ct) =>
         mediator.Send(new CreateCertificationSchemeCommand(r.ReferentialVersionId, r.Code, r.Name), ct);
 
+    [HttpPut("schemes/{id:guid}")]
+    [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
+    public Task<CertificationSchemeDto> UpdateScheme(Guid id, UpdateCertificationSchemeRequest r, CancellationToken ct) =>
+        mediator.Send(new UpdateCertificationSchemeCommand(new CertificationSchemeId(id), r), ct);
+
+    [HttpPost("schemes/{id:guid}/duplicate")]
+    [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
+    public Task<CertificationSchemeDto> DuplicateScheme(Guid id, DuplicateCertificationSchemeRequest r, CancellationToken ct) =>
+        mediator.Send(new DuplicateCertificationSchemeCommand(new CertificationSchemeId(id), r), ct);
+
+    [HttpDelete("schemes/{id:guid}")]
+    [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
+    public Task<bool> DeleteScheme(Guid id, [FromQuery] long expectedVersion, CancellationToken ct) =>
+        mediator.Send(new DeleteCertificationSchemeCommand(new CertificationSchemeId(id), expectedVersion), ct);
+
+    [HttpPost("schemes/{id:guid}/archive")]
+    [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
+    public Task<CertificationSchemeDto> ArchiveScheme(Guid id, ArchiveCertificationSchemeRequest r, CancellationToken ct) =>
+        mediator.Send(new ArchiveCertificationSchemeCommand(new CertificationSchemeId(id), r.ExpectedVersion), ct);
+
     [HttpPost("schemes/{id:guid}/units")]
     [HasPermission(PedagoraPilotPermissionCodes.Certification.Manage)]
     public Task<CertificationSchemeDto> AddUnit(Guid id, AddCertificationUnitRequest r, CancellationToken ct) =>

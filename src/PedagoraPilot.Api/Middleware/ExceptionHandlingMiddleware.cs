@@ -52,6 +52,9 @@ public sealed class ExceptionHandlingMiddleware
                     _logger.LogWarning("Training site code or external key already exists. TraceId={TraceId}", context.TraceIdentifier);
                     await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.SiteCodeAlreadyExists);
                     break;
+                case DbUpdateException database when IsCertificationSchemeUniqueConflict(database):
+                    await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.CertificationSchemeAlreadyExists);
+                    break;
                 case DbUpdateException database when IsDeaStructureUniqueConflict(database):
                     _logger.LogWarning("Concurrent DEA structure initialization. TraceId={TraceId}", context.TraceIdentifier);
                     await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.DeaStructureChanged);
@@ -119,6 +122,10 @@ public sealed class ExceptionHandlingMiddleware
         {
             _logger.LogWarning("Training site code or external key already exists. TraceId={TraceId}", context.TraceIdentifier);
             await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.SiteCodeAlreadyExists);
+        }
+        catch (DbUpdateException exception) when (IsCertificationSchemeUniqueConflict(exception))
+        {
+            await WriteAsync(context, StatusCodes.Status409Conflict, ErrorKeys.CertificationSchemeAlreadyExists);
         }
         catch (DbUpdateException exception) when (IsDeaStructureUniqueConflict(exception))
         {
@@ -198,6 +205,11 @@ public sealed class ExceptionHandlingMiddleware
             ?? (exception as DbUpdateException)?.InnerException as Npgsql.PostgresException;
         return pg?.SqlState == Npgsql.PostgresErrorCodes.SerializationFailure;
     }
+
+    private static bool IsCertificationSchemeUniqueConflict(DbUpdateException exception)
+        => exception.InnerException is Npgsql.PostgresException pg
+            && pg.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation
+            && string.Equals(pg.ConstraintName, "IX_schemes_ReferentialVersionId_Code", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsDeaStructureUniqueConflict(DbUpdateException exception)
         => exception.InnerException is Npgsql.PostgresException pg

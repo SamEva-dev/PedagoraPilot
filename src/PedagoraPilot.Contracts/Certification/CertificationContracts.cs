@@ -37,3 +37,7 @@ public sealed record PublishCertificationSchemeRequest(DateOnly EffectiveFrom, D
 
 public sealed record UpdateCertificationUnitRequest(string Code, string Title, int SortOrder, long ExpectedVersion);
 public sealed record UpdateCertificationStepRequest(Guid? UnitId, string Code, string Title, string Kind, int DurationMinutes, int SortOrder, long ExpectedVersion);
+
+public sealed record UpdateCertificationSchemeRequest(string Code, string Name, long ExpectedVersion);
+public sealed record DuplicateCertificationSchemeRequest(string Code, string Name, long ExpectedVersion);
+public sealed record ArchiveCertificationSchemeRequest(long ExpectedVersion);

@@ -35,11 +35,39 @@ public sealed class CertificationScheme : AggregateRoot<CertificationSchemeId>
     public IReadOnlyCollection<CertificationUnit> Units => _units.AsReadOnly();
     public IReadOnlyCollection<CertificationStepDefinition> Steps => _steps.AsReadOnly();
 
-    public static CertificationScheme Create(Guid referentialVersionId, string code, string name)
+    public static CertificationScheme Create(Guid referentialVersionId, string code, string name, Guid? organizationId = null)
     {
         var x = new CertificationScheme(CertificationSchemeId.New(), referentialVersionId, code, name);
-        x.RaiseDomainEvent(new CertificationSchemeCreatedDomainEvent(x.Id, referentialVersionId));
+        x.RaiseDomainEvent(new CertificationSchemeCreatedDomainEvent(x.Id, referentialVersionId, organizationId));
         return x;
+    }
+
+    public void UpdateIdentity(string code, string name, Guid? organizationId = null)
+    {
+        EnsureDraft();
+        var normalized = Required(code, "CERTIFICATION_SCHEME_CODE_REQUIRED", 80).ToUpperInvariant();
+        var title = Required(name, "CERTIFICATION_SCHEME_NAME_REQUIRED", 240);
+        Code = normalized;
+        Name = title;
+        Touch();
+        RaiseDomainEvent(new CertificationSchemeUpdatedDomainEvent(Id, ReferentialVersionId, organizationId));
+    }
+
+    public CertificationScheme Duplicate(string code, string name, Guid? organizationId = null)
+    {
+        var copy = Create(ReferentialVersionId, code, name, organizationId);
+        var ids = _units.ToDictionary(x => x.Id, x => copy.AddUnit(x.Code, x.Title, x.SortOrder).Id);
+        foreach (var step in _steps)
+            copy.AddStep(step.UnitId.HasValue ? ids[step.UnitId.Value] : null,
+                step.Code, step.Title, step.Kind, step.DurationMinutes, step.SortOrder);
+        return copy;
+    }
+
+    public void MarkDeleted(bool hasDependencies, Guid? organizationId = null)
+    {
+        EnsureDraft();
+        if (hasDependencies) throw new DomainException("CERTIFICATION_SCHEME_IN_USE");
+        RaiseDomainEvent(new CertificationSchemeDeletedDomainEvent(Id, ReferentialVersionId, organizationId));
     }
 
     public CertificationUnit AddUnit(string code, string title, int sortOrder)
@@ -127,13 +155,13 @@ public sealed class CertificationScheme : AggregateRoot<CertificationSchemeId>
         RaiseDomainEvent(new CertificationSchemePublishedDomainEvent(Id, ReferentialVersionId));
     }
 
-    public void Archive()
+    public void Archive(Guid? organizationId = null)
     {
-        if (Status == CertificationSchemeStatus.Archived)
-            return;
+        if (Status != CertificationSchemeStatus.Published)
+            throw new DomainException("CERTIFICATION_SCHEME_NOT_PUBLISHED");
         Status = CertificationSchemeStatus.Archived;
         Touch();
-        RaiseDomainEvent(new CertificationSchemeArchivedDomainEvent(Id, ReferentialVersionId));
+        RaiseDomainEvent(new CertificationSchemeArchivedDomainEvent(Id, ReferentialVersionId, organizationId));
     }
 
     private void EnsureDraft()

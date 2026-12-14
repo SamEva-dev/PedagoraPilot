@@ -8,7 +8,7 @@ public sealed record GetCertificationSchemesQuery(Guid? ReferentialVersionId) : 
 public sealed record GetCertificationExamSessionsQuery(CohortId? CohortId) : IRequest<IReadOnlyCollection<CertificationExamSessionDto>>;
 public sealed record GetCertificationJuryAssignmentsQuery(CertificationExamSessionId SessionId) : IRequest<IReadOnlyCollection<JuryAssignmentDto>>;
 public sealed record GetCertificationCandidatesQuery(CertificationExamSessionId SessionId) : IRequest<IReadOnlyCollection<CertificationCandidateDto>>;
-public sealed record CreateCertificationExamSessionCommand(CohortId CohortId, CertificationSchemeId SchemeId, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string? Venue) : ICommand<CertificationExamSessionDto>;
+public sealed record CreateCertificationExamSessionCommand(CohortId CohortId, CertificationSchemeId SchemeId, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string? Venue) : ICommand<CertificationExamSessionDto>, ISerializableTransactionalRequest;
 public sealed record PlanCertificationExamSessionCommand(CertificationExamSessionId SessionId) : ICommand<CertificationExamSessionDto>;
 public sealed record StartCertificationExamSessionCommand(CertificationExamSessionId SessionId) : ICommand<CertificationExamSessionDto>;
 public sealed record RegisterCohortCandidatesCommand(CertificationExamSessionId SessionId) : ICommand<int>;
@@ -28,3 +28,8 @@ public sealed record UpdateCertificationUnitCommand(CertificationSchemeId Scheme
 public sealed record UpdateCertificationStepCommand(CertificationSchemeId SchemeId, Guid StepId, UpdateCertificationStepRequest Request) : ICommand<CertificationSchemeDto>;
 public sealed record RemoveCertificationUnitCommand(CertificationSchemeId SchemeId, Guid UnitId, long ExpectedVersion) : ICommand<CertificationSchemeDto>;
 public sealed record RemoveCertificationStepCommand(CertificationSchemeId SchemeId, Guid StepId, long ExpectedVersion) : ICommand<CertificationSchemeDto>;
+
+public sealed record UpdateCertificationSchemeCommand(CertificationSchemeId SchemeId, UpdateCertificationSchemeRequest Request) : ICommand<CertificationSchemeDto>;
+public sealed record DuplicateCertificationSchemeCommand(CertificationSchemeId SchemeId, DuplicateCertificationSchemeRequest Request) : ICommand<CertificationSchemeDto>;
+public sealed record DeleteCertificationSchemeCommand(CertificationSchemeId SchemeId, long ExpectedVersion) : ICommand<bool>, ISerializableTransactionalRequest;
+public sealed record ArchiveCertificationSchemeCommand(CertificationSchemeId SchemeId, long ExpectedVersion) : ICommand<CertificationSchemeDto>, ISerializableTransactionalRequest;

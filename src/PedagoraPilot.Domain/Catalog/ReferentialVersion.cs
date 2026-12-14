@@ -97,6 +97,17 @@ public sealed class ReferentialVersion : AggregateRoot
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
+    // Archiving is a lifecycle operation, not a change to published exam definitions.
+    public void RegisterCertificationArchive(bool hasReplacement)
+    {
+        if (Status == ReferentialVersionStatus.Archived)
+            throw new DomainException("CERTIFICATION_PARENT_ARCHIVED");
+        if (Status == ReferentialVersionStatus.Active && !hasReplacement)
+            throw new DomainException("CERTIFICATION_LAST_PUBLISHED_SCHEME");
+        Version++;
+        UpdatedAtUtc = DateTime.UtcNow;
+    }
+
     public void RegisterCompetencyChange()
     {
         if (Status != ReferentialVersionStatus.Draft)

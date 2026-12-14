@@ -8,6 +8,7 @@ using PedagoraPilot.Contracts.Training;
 using PedagoraPilot.Contracts.Workplace;
 using PedagoraPilot.Contracts.Workspace;
 using PedagoraPilot.Application.Access.Invitations;
+using PedagoraPilot.Application.Certification;
 using PedagoraPilot.Application.Documents;
 using PedagoraPilot.Application.Training.Cohorts;
 using PedagoraPilot.Application.Catalog.Programs;
@@ -31,7 +32,7 @@ public static class AuditBusinessEvent
         ["access"] = ["CancelAccessInvitationCommand", "CreateAccessInvitationCommand", "SyncOrganizationMemberCommand"],
         ["attendance"] = ["SaveAttendanceCommand"],
         ["catalog"] = ["AssignProgramResponsibleCommand", "ChangeProgramStatusCommand", "CreateProgramCommand", "DeleteProgramCommand", "SetProgramOfferingCommand", "UpdateProgramCommand"],
-        ["certification"] = ["AddCertificationStepCommand", "AddCertificationUnitCommand", "AssignJuryCommand", "CreateCertificationExamSessionCommand", "CreateCertificationSchemeCommand", "EvaluateCertificationEligibilityCommand", "PlanCertificationExamSessionCommand", "PublishCertificationResultsCommand", "PublishCertificationSchemeCommand", "RecordCertificationAssessmentBatchCommand", "RecordCertificationAssessmentCommand", "RecordCertificationDecisionCommand", "RegisterCohortCandidatesCommand", "StartCertificationExamSessionCommand"],
+        ["certification"] = ["UpdateCertificationSchemeCommand", "DuplicateCertificationSchemeCommand", "DeleteCertificationSchemeCommand", "ArchiveCertificationSchemeCommand", "AddCertificationStepCommand", "AddCertificationUnitCommand", "AssignJuryCommand", "CreateCertificationExamSessionCommand", "CreateCertificationSchemeCommand", "EvaluateCertificationEligibilityCommand", "PlanCertificationExamSessionCommand", "PublishCertificationResultsCommand", "PublishCertificationSchemeCommand", "RecordCertificationAssessmentBatchCommand", "RecordCertificationAssessmentCommand", "RecordCertificationDecisionCommand", "RegisterCohortCandidatesCommand", "StartCertificationExamSessionCommand"],
         ["cohorts"] = ["CreateCohortCommand", "DeleteCohortCommand", "ReassignCohortManagerCommand", "UpdateCohortCommand"],
         ["distance"] = ["AddDistanceParticipantCommand", "ChangeDistanceSessionStatusCommand", "CreateAsyncLearningModuleCommand", "CreateDistanceLearningSessionCommand", "UpdateAsyncModuleProgressCommand", "UpdateDistanceAttendanceCommand"],
         ["documents"] = ["DeleteDocumentCommand", "ReplaceDocumentVersionCommand", "UpdateDocumentMetadataCommand", "UploadDocumentCommand"],
@@ -82,6 +83,7 @@ public static class AuditBusinessEvent
         CreateAccessInvitationResult x => Make(x.Id, x.FirstName + " " + x.LastName),
         _ => request switch
         {
+            DeleteCertificationSchemeCommand x => Make(x.SchemeId.Value, null),
             DeleteDocumentCommand x => Make(x.DocumentId.Value, null),
             DeleteCohortCommand x => Make(x.Id.Value, null),
             DeleteProgramCommand x => Make(x.Id, null),

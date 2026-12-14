@@ -109,6 +109,8 @@ public static class DependencyInjection
                 registry.Register<CertificationSchemeCreatedDomainEvent>("pedagora.certification.scheme.created.v1");
                 registry.Register<CertificationSchemePublishedDomainEvent>("pedagora.certification.scheme.published.v1");
                 registry.Register<CertificationSchemeArchivedDomainEvent>("pedagora.certification.scheme.archived.v1");
+                registry.Register<CertificationSchemeUpdatedDomainEvent>("pedagora.certification.scheme.updated.v1");
+                registry.Register<CertificationSchemeDeletedDomainEvent>("pedagora.certification.scheme.deleted.v1");
                 registry.Register<CertificationExamSessionCreatedDomainEvent>("pedagora.certification.session.created.v1");
                 registry.Register<CertificationExamSessionPlannedDomainEvent>("pedagora.certification.session.planned.v1");
                 registry.Register<CertificationCandidateRegisteredDomainEvent>("pedagora.certification.candidate.registered.v1");
