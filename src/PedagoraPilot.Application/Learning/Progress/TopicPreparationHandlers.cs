@@ -5,6 +5,7 @@ using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Abstractions.Security;
 using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Application.Training.Learners;
+using PedagoraPilot.Application.Learning.Documentary;
 using PedagoraPilot.Contracts.Learning;
 using PedagoraPilot.Domain.Identifiers;
 using PedagoraPilot.Domain.Learning;
@@ -22,7 +23,8 @@ public sealed class SaveTopicPreparationCommandHandler(
     ILearnerProfileRepository profiles,
     IPersonRepository people,
     IObjectMapper mapper,
-    ICurrentUser current) : IRequestHandler<SaveTopicPreparationCommand, LearnerTopicProgressDto>
+    ICurrentUser current,
+    TopicDocumentaryClassifier classification) : IRequestHandler<SaveTopicPreparationCommand, LearnerTopicProgressDto>
 {
     public async Task<LearnerTopicProgressDto> Handle(SaveTopicPreparationCommand r, CancellationToken ct)
     {
@@ -50,6 +52,6 @@ public sealed class SaveTopicPreparationCommandHandler(
             await progress.AddAsync(entity, ct);
         }
         entity.SavePreparation(r.Content, r.Submit);
-        return LearningProgressDtoFactory.TopicProgress(entity, topic, mapper);
+        return LearningProgressDtoFactory.TopicProgress(entity, topic, mapper, await classification.ForVersionAsync(cohort.ReferentialVersionId, ct));
     }
 }

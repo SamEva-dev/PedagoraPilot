@@ -1,5 +1,6 @@
 using Itech.Security.AuthGate;
 using PedagoraPilot.Application.Branding;
+using PedagoraPilot.Application.Learning.Documentary;
 using Itech.Emailing.Persistence;
 using Itech.Emailing.Webhooks;
 using Microsoft.EntityFrameworkCore;
@@ -68,6 +69,12 @@ try
     builder.Services.AddHostedService<ProductionReadinessHostedService>();
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen();
+    // Optional operational override: validated once at startup, without a frontend rebuild.
+    var documentaryFile = builder.Configuration["TopicDocumentaryClassification:FilePath"];
+    var documentaryCatalog = string.IsNullOrWhiteSpace(documentaryFile)
+        ? TopicDocumentaryCatalog.LoadDefault()
+        : TopicDocumentaryCatalog.Parse(File.ReadAllText(Path.GetFullPath(documentaryFile, builder.Environment.ContentRootPath)));
+    builder.Services.AddSingleton(documentaryCatalog);
     builder.Services.AddApplication();
     builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
     builder.Services.AddPedagoraAuthentication(builder.Configuration);

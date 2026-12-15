@@ -13,6 +13,7 @@ using PedagoraPilot.Domain.Learning;
 using PedagoraPilot.Domain.Training;
 using PedagoraPilot.Domain.Training.Delivery;
 using PedagoraPilot.Application.Training.Learners;
+using PedagoraPilot.Application.Learning.Documentary;
 
 namespace PedagoraPilot.Application.Learning.Progress;
 internal static class LearningProgressDtoFactory
@@ -29,13 +30,13 @@ internal static class LearningProgressDtoFactory
         return new(m.Id.Value, m.EnrollmentId.Value, m.CompetencyDefinitionId.Value, d.Code, d.Title, LevelCode(m.Level), m.Score, m.Comment, m.EvaluatorDisplayName, m.EvaluatedAtUtc);
     }
 
-    public static PedagogicalTopicDto Topic(PedagogicalTopic x, IObjectMapper mapper)
+    public static PedagogicalTopicDto Topic(PedagogicalTopic x, IObjectMapper mapper, TopicDocumentaryScope? documentary = null)
     {
         var m = mapper.Map<PedagogicalTopic, PedagogicalTopicReadModel>(x);
-        return new(m.Id.Value, m.ReferentialVersionId, m.Code, m.Number, m.Title, m.Category, m.DurationMinutes, m.Reference, m.Active, m.Objective, m.Example, m.Correction);
+        return new(m.Id.Value, m.ReferentialVersionId, m.Code, m.Number, m.Title, m.Category, m.DurationMinutes, m.Reference, m.Active, m.Objective, m.Example, m.Correction, documentary?.Classify(x));
     }
 
-    public static LearnerTopicProgressDto TopicProgress(LearnerTopicProgress p, PedagogicalTopic t, IObjectMapper mapper)
+    public static LearnerTopicProgressDto TopicProgress(LearnerTopicProgress p, PedagogicalTopic t, IObjectMapper mapper, TopicDocumentaryScope? documentary = null)
     {
         var m = mapper.Map<LearnerTopicProgress, LearnerTopicProgressReadModel>(p);
         return new(
@@ -59,7 +60,8 @@ internal static class LearningProgressDtoFactory
                 .OrderBy(x => x.Code)
                 .Select(x => new TopicEvaluationCriterionDto(x.Id.Value, x.Code, TopicEvaluationLevelCode(x.Level)))
                 .ToArray(),
-            p.PreparationContent);
+            p.PreparationContent,
+            documentary?.Classify(t));
     }
 
     public static DrivingEvaluationDto Driving(DrivingEvaluation x, IObjectMapper mapper)
@@ -246,25 +248,27 @@ public sealed class EvaluateCompetencyCommandHandler(IEnrollmentRepository enrol
     }
 }
 
-public sealed class GetPedagogicalTopicsQueryHandler(IPedagogicalTopicRepository topics, IObjectMapper mapper, ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository referentials, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs) : IRequestHandler<GetPedagogicalTopicsQuery, IReadOnlyCollection<PedagogicalTopicDto>>
+public sealed class GetPedagogicalTopicsQueryHandler(IPedagogicalTopicRepository topics, IObjectMapper mapper, ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository referentials, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs, TopicDocumentaryClassifier classification) : IRequestHandler<GetPedagogicalTopicsQuery, IReadOnlyCollection<PedagogicalTopicDto>>
 {
     public async Task<IReadOnlyCollection<PedagogicalTopicDto>> Handle(GetPedagogicalTopicsQuery r, CancellationToken ct)
     {
         await TenantCatalogAccess.EnsureReferentialVersionAsync(current, r.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct);
-        return (await topics.Query(false).Where(x => x.ReferentialVersionId == r.ReferentialVersionId && x.Active).OrderBy(x => x.Number).ThenBy(x => x.Code).ToListAsync(ct)).Select(x => LearningProgressDtoFactory.Topic(x, mapper)).ToArray();
+        var documentary = await classification.ForVersionAsync(r.ReferentialVersionId, ct);
+        return (await topics.Query(false).Where(x => x.ReferentialVersionId == r.ReferentialVersionId && x.Active).OrderBy(x => x.Number).ThenBy(x => x.Code).ToListAsync(ct)).Select(x => LearningProgressDtoFactory.Topic(x, mapper, documentary)).ToArray();
     }
 }
 
-public sealed class GetPedagogicalTopicCatalogQueryHandler(IPedagogicalTopicRepository topics, IObjectMapper mapper, ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository referentials, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs) : IRequestHandler<GetPedagogicalTopicCatalogQuery, IReadOnlyCollection<PedagogicalTopicDto>>
+public sealed class GetPedagogicalTopicCatalogQueryHandler(IPedagogicalTopicRepository topics, IObjectMapper mapper, ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository referentials, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs, TopicDocumentaryClassifier classification) : IRequestHandler<GetPedagogicalTopicCatalogQuery, IReadOnlyCollection<PedagogicalTopicDto>>
 {
     public async Task<IReadOnlyCollection<PedagogicalTopicDto>> Handle(GetPedagogicalTopicCatalogQuery r, CancellationToken ct)
     {
         await TenantCatalogAccess.EnsureReferentialVersionAsync(current, r.ReferentialVersionId, versions, referentials, offerings, sites, programs, ct);
-        return (await topics.Query(false).Where(x => x.ReferentialVersionId == r.ReferentialVersionId).OrderBy(x => x.Number).ThenBy(x => x.Code).ToListAsync(ct)).Select(x => LearningProgressDtoFactory.Topic(x, mapper)).ToArray();
+        var documentary = await classification.ForVersionAsync(r.ReferentialVersionId, ct);
+        return (await topics.Query(false).Where(x => x.ReferentialVersionId == r.ReferentialVersionId).OrderBy(x => x.Number).ThenBy(x => x.Code).ToListAsync(ct)).Select(x => LearningProgressDtoFactory.Topic(x, mapper, documentary)).ToArray();
     }
 }
 
-public sealed class CreatePedagogicalTopicCommandHandler(IPedagogicalTopicRepository topics, IObjectMapper mapper, ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository referentials, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs) : IRequestHandler<CreatePedagogicalTopicCommand, PedagogicalTopicDto>
+public sealed class CreatePedagogicalTopicCommandHandler(IPedagogicalTopicRepository topics, IObjectMapper mapper, ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository referentials, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs, TopicDocumentaryClassifier classification) : IRequestHandler<CreatePedagogicalTopicCommand, PedagogicalTopicDto>
 {
     public async Task<PedagogicalTopicDto> Handle(CreatePedagogicalTopicCommand r, CancellationToken ct)
     {
@@ -278,7 +282,7 @@ public sealed class CreatePedagogicalTopicCommandHandler(IPedagogicalTopicReposi
 
         var entity = PedagogicalTopic.Create(r.ReferentialVersionId, code, r.Number, r.Title, r.Category, r.DurationMinutes, r.Reference, r.Active, null, r.Objective, r.Example, r.Correction);
         await topics.AddAsync(entity, ct);
-        return LearningProgressDtoFactory.Topic(entity, mapper);
+        return LearningProgressDtoFactory.Topic(entity, mapper, await classification.ForVersionAsync(r.ReferentialVersionId, ct));
     }
 }
 
@@ -289,7 +293,7 @@ public sealed class ImportTpEcsr58TopicsCommandHandler(
     IReferentialVersionRepository versions,
     IReferentialRepository referentials,
     IProgramOfferingRepository offerings,
-    ITrainingSiteRepository sites, ITrainingProgramRepository programs, IProgramFamilyRepository families) : IRequestHandler<ImportTpEcsr58TopicsCommand, IReadOnlyCollection<PedagogicalTopicDto>>
+    ITrainingSiteRepository sites, ITrainingProgramRepository programs, IProgramFamilyRepository families, TopicDocumentaryClassifier classification) : IRequestHandler<ImportTpEcsr58TopicsCommand, IReadOnlyCollection<PedagogicalTopicDto>>
 {
     private sealed record SeedTopic(int Number, string Title, string Category);
 
@@ -380,13 +384,14 @@ public sealed class ImportTpEcsr58TopicsCommandHandler(
             added.Add(entity);
         }
 
+        var documentary = await classification.ForVersionAsync(r.ReferentialVersionId, ct);
         return (await topics.Query(false).Where(x => x.ReferentialVersionId == r.ReferentialVersionId).ToListAsync(ct))
             .Concat(added).DistinctBy(x => x.Id).OrderBy(x => x.Number).ThenBy(x => x.Code)
-            .Select(x => LearningProgressDtoFactory.Topic(x, mapper)).ToArray();
+            .Select(x => LearningProgressDtoFactory.Topic(x, mapper, documentary)).ToArray();
     }
 }
 
-public sealed class UpdatePedagogicalTopicCommandHandler(IPedagogicalTopicRepository topics, IObjectMapper mapper, ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository referentials, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs) : IRequestHandler<UpdatePedagogicalTopicCommand, PedagogicalTopicDto>
+public sealed class UpdatePedagogicalTopicCommandHandler(IPedagogicalTopicRepository topics, IObjectMapper mapper, ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository referentials, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs, TopicDocumentaryClassifier classification) : IRequestHandler<UpdatePedagogicalTopicCommand, PedagogicalTopicDto>
 {
     public async Task<PedagogicalTopicDto> Handle(UpdatePedagogicalTopicCommand r, CancellationToken ct)
     {
@@ -398,7 +403,7 @@ public sealed class UpdatePedagogicalTopicCommandHandler(IPedagogicalTopicReposi
             throw new ConflictApplicationException(ErrorKeys.PedagogicalTopicNumberConflict);
 
         entity.UpdateCatalog(r.Number, r.Title, r.Category, r.DurationMinutes, r.Reference, r.Active, r.Objective, r.Example, r.Correction);
-        return LearningProgressDtoFactory.Topic(entity, mapper);
+        return LearningProgressDtoFactory.Topic(entity, mapper, await classification.ForVersionAsync(r.ReferentialVersionId, ct));
     }
 }
 
@@ -417,7 +422,7 @@ public sealed class DeletePedagogicalTopicCommandHandler(IPedagogicalTopicReposi
     }
 }
 
-public sealed class GetLearnerTopicsQueryHandler(IEnrollmentRepository enrollments, ICohortRepository cohorts, IProgramOfferingRepository offerings, IPedagogicalTopicRepository topics, ILearnerTopicProgressRepository progress, ILearnerProfileRepository profiles, IPersonRepository people, IObjectMapper mapper, ICurrentUser current) : IRequestHandler<GetLearnerTopicsQuery, IReadOnlyCollection<LearnerTopicProgressDto>>
+public sealed class GetLearnerTopicsQueryHandler(IEnrollmentRepository enrollments, ICohortRepository cohorts, IProgramOfferingRepository offerings, IPedagogicalTopicRepository topics, ILearnerTopicProgressRepository progress, ILearnerProfileRepository profiles, IPersonRepository people, IObjectMapper mapper, ICurrentUser current, TopicDocumentaryClassifier classification) : IRequestHandler<GetLearnerTopicsQuery, IReadOnlyCollection<LearnerTopicProgressDto>>
 {
     public async Task<IReadOnlyCollection<LearnerTopicProgressDto>> Handle(GetLearnerTopicsQuery r, CancellationToken ct)
     {
@@ -426,6 +431,7 @@ public sealed class GetLearnerTopicsQueryHandler(IEnrollmentRepository enrollmen
         await LearnerSelfAccess.EnsureAsync(enrollment, profiles, people, current, ct);
         var cohort = await cohorts.GetByIdAsync(enrollment.CohortId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
         await ContextualScope.EnsureCanViewCohortAsync(current, cohort, offerings, ct);
+        var documentary = await classification.ForVersionAsync(cohort.ReferentialVersionId, ct);
         var topicRows = await topics.Query(false).Where(x => x.ReferentialVersionId == cohort.ReferentialVersionId && x.Active).OrderBy(x => x.Number).ToListAsync(ct);
         var saved = await progress.Query(false)
             .Where(x => x.EnrollmentId == r.EnrollmentId)
@@ -453,13 +459,14 @@ public sealed class GetLearnerTopicsQueryHandler(IEnrollmentRepository enrollmen
                     null,
                     null,
                     null,
-                    Array.Empty<TopicEvaluationCriterionDto>())
-                : LearningProgressDtoFactory.TopicProgress(p, t, mapper);
+                    Array.Empty<TopicEvaluationCriterionDto>(),
+                    DocumentaryClassification: documentary?.Classify(t))
+                : LearningProgressDtoFactory.TopicProgress(p, t, mapper, documentary);
         }).ToArray();
     }
 }
 
-public sealed class UpdateTopicProgressCommandHandler(IEnrollmentRepository enrollments, ICohortRepository cohorts, IProgramOfferingRepository offerings, IPedagogicalTopicRepository topics, ILearnerTopicProgressRepository progress, IObjectMapper mapper, ICurrentUser current) : IRequestHandler<UpdateTopicProgressCommand, LearnerTopicProgressDto>
+public sealed class UpdateTopicProgressCommandHandler(IEnrollmentRepository enrollments, ICohortRepository cohorts, IProgramOfferingRepository offerings, IPedagogicalTopicRepository topics, ILearnerTopicProgressRepository progress, IObjectMapper mapper, ICurrentUser current, TopicDocumentaryClassifier classification) : IRequestHandler<UpdateTopicProgressCommand, LearnerTopicProgressDto>
 {
     public async Task<LearnerTopicProgressDto> Handle(UpdateTopicProgressCommand r, CancellationToken ct)
     {
@@ -505,7 +512,7 @@ public sealed class UpdateTopicProgressCommandHandler(IEnrollmentRepository enro
             r.Comment,
             r.NextObjective,
             criteria);
-        return LearningProgressDtoFactory.TopicProgress(entity, topic, mapper);
+        return LearningProgressDtoFactory.TopicProgress(entity, topic, mapper, await classification.ForVersionAsync(cohort.ReferentialVersionId, ct));
     }
 }
 

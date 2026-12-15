@@ -15,4 +15,7 @@
     <PackageReference Include="FluentValidation" />
     <PackageReference Include="PedagoraPilot.Security.Contracts" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Learning/Documentary/topic-documentary-classification.json" LogicalName="PedagoraPilot.TopicDocumentaryClassification.json" />
+  </ItemGroup>
 </Project>

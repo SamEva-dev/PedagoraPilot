@@ -6,7 +6,15 @@ public sealed record LearnerCompetencyDto(Guid Id, Guid EnrollmentId, Guid Compe
 public sealed record CohortCompetencyRowDto(Guid EnrollmentId, string FirstName, string LastName, IReadOnlyCollection<LearnerCompetencyDto> Competencies);
 public sealed record EvaluateCompetencyRequest(string Level, decimal? Score, string? Comment, Guid? EvaluatorAuthGateUserId, string? EvaluatorDisplayName, DateTimeOffset? EvaluatedAtUtc);
 
-public sealed record PedagogicalTopicDto(Guid Id, Guid ReferentialVersionId, string Code, int? Number, string Title, string Category, int DurationMinutes, string? Reference, bool Active, string? Objective, string? Example, string? Correction);
+// Documentary estimates are reference metadata, never learner progress.
+public sealed record DocumentaryGroupDto(string Code, string LabelKey, string Color, string TextColor,
+    int MinCoverage, int MaxCoverage, int RevisionPriority, int RecommendedRevisionPercent);
+public sealed record DocumentaryFamilyDto(string Code, string LabelFr, string LabelEn, int SortOrder);
+public sealed record TopicDocumentaryClassificationDto(string ProfileCode, int ExpectedThemeCount,
+    DocumentaryGroupDto Group, DocumentaryFamilyDto Family);
+
+public sealed record PedagogicalTopicDto(Guid Id, Guid ReferentialVersionId, string Code, int? Number, string Title, string Category, int DurationMinutes, string? Reference, bool Active, string? Objective, string? Example, string? Correction,
+    TopicDocumentaryClassificationDto? DocumentaryClassification = null);
 public sealed record SavePedagogicalTopicRequest(int Number, string Title, string Category, int DurationMinutes, string? Reference, bool Active, string? Objective, string? Example, string? Correction);
 public sealed record TopicEvaluationCriterionRequest(string Code, string Level);
 public sealed record TopicEvaluationCriterionDto(Guid Id, string Code, string Level);
@@ -28,7 +36,8 @@ public sealed record LearnerTopicProgressDto(
     string? Comment,
     string? NextObjective,
     IReadOnlyCollection<TopicEvaluationCriterionDto> EvaluationCriteria,
-    string? PreparationContent = null);
+    string? PreparationContent = null,
+    TopicDocumentaryClassificationDto? DocumentaryClassification = null);
 public sealed record SaveTopicPreparationRequest(string? Content, bool Submit);
 public sealed record UpdateTopicProgressRequest(
     string Status,

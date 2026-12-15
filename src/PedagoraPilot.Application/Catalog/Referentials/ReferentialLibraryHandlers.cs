@@ -6,6 +6,7 @@ using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Abstractions.Security;
 using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Application.Learning.Progress;
+using PedagoraPilot.Application.Learning.Documentary;
 using PedagoraPilot.Contracts.Learning;
 using PedagoraPilot.Domain.Catalog;
 using PedagoraPilot.Domain.Workplace;
@@ -23,8 +24,11 @@ internal static class ReferentialLibraryAccess
         v.RegisterCompetencyChange(); // same version concurrency token as publication
         return v;
     }
-    internal static async Task<PedagogicalTopicDto[]> Topics(Guid id, IPedagogicalTopicRepository topics, IObjectMapper mapper, CancellationToken ct) =>
-        (await topics.Query(false).Where(x => x.ReferentialVersionId == id).OrderBy(x => x.Number).ThenBy(x => x.Code).ToArrayAsync(ct)).Select(x => LearningProgressDtoFactory.Topic(x, mapper)).ToArray();
+    internal static async Task<PedagogicalTopicDto[]> Topics(Guid id, IPedagogicalTopicRepository topics, IObjectMapper mapper, TopicDocumentaryClassifier classification, CancellationToken ct)
+    {
+        var documentary = await classification.ForVersionAsync(id, ct);
+        return (await topics.Query(false).Where(x => x.ReferentialVersionId == id).OrderBy(x => x.Number).ThenBy(x => x.Code).ToArrayAsync(ct)).Select(x => LearningProgressDtoFactory.Topic(x, mapper, documentary)).ToArray();
+    }
     internal static LibraryDocument[] Normalize(IReadOnlyCollection<LibraryDocument>? rows)
     {
         if (rows is null || rows.Count > 200) throw new ConflictApplicationException("REFERENTIAL_LIBRARY_DOCUMENT_INVALID");
@@ -39,16 +43,16 @@ internal static class ReferentialLibraryAccess
         return result.ToArray();
     }
 }
-public sealed class GetReferentialLibraryQueryHandler(ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository refs, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs, IPedagogicalTopicRepository topics, IWorkplaceDocumentRequirementRepository documents, IObjectMapper mapper) : IRequestHandler<GetReferentialLibraryQuery, ReferentialLibraryResult>
+public sealed class GetReferentialLibraryQueryHandler(ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository refs, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs, IPedagogicalTopicRepository topics, IWorkplaceDocumentRequirementRepository documents, IObjectMapper mapper, TopicDocumentaryClassifier classification) : IRequestHandler<GetReferentialLibraryQuery, ReferentialLibraryResult>
 {
     public async Task<ReferentialLibraryResult> Handle(GetReferentialLibraryQuery r, CancellationToken ct)
     {
         var v = await RegulatoryIdentityAccess.Load(r.VersionId,false,current,versions,refs,offerings,sites,programs,ct);
         var docs = await documents.Query(false).Where(x=>x.ReferentialVersionId==v.Id && x.Active).OrderBy(x=>x.PeriodTypeCode).ThenBy(x=>x.SortOrder).Select(x=>new LibraryDocument(x.PeriodTypeCode,x.Code,x.Title,x.Mandatory,x.SortOrder)).ToArrayAsync(ct);
-        return new(v.Id,v.Version,await ReferentialLibraryAccess.Topics(v.Id,topics,mapper,ct),docs);
+        return new(v.Id,v.Version,await ReferentialLibraryAccess.Topics(v.Id,topics,mapper,classification,ct),docs);
     }
 }
-public sealed class SaveLibraryDocumentsCommandHandler(ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository refs, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs, IProgramFamilyRepository families, IPedagogicalTopicRepository topics, IWorkplaceDocumentRequirementRepository documents, IObjectMapper mapper) : IRequestHandler<SaveLibraryDocumentsCommand, ReferentialLibraryResult>
+public sealed class SaveLibraryDocumentsCommandHandler(ICurrentUser current, IReferentialVersionRepository versions, IReferentialRepository refs, IProgramOfferingRepository offerings, ITrainingSiteRepository sites, ITrainingProgramRepository programs, IProgramFamilyRepository families, IPedagogicalTopicRepository topics, IWorkplaceDocumentRequirementRepository documents, IObjectMapper mapper, TopicDocumentaryClassifier classification) : IRequestHandler<SaveLibraryDocumentsCommand, ReferentialLibraryResult>
 {
     public async Task<ReferentialLibraryResult> Handle(SaveLibraryDocumentsCommand r, CancellationToken ct)
     {
@@ -64,6 +68,6 @@ public sealed class SaveLibraryDocumentsCommandHandler(ICurrentUser current, IRe
             if (match is null) await documents.AddAsync(WorkplaceDocumentRequirement.Create(v.Id,x.PeriodTypeCode,x.Code,x.Title,null,x.Mandatory,x.SortOrder),ct);
             else match.UpdateDefinition(x.Title,x.Mandatory,x.SortOrder);
         }
-        return new(v.Id,v.Version,await ReferentialLibraryAccess.Topics(v.Id,topics,mapper,ct),normalized);
+        return new(v.Id,v.Version,await ReferentialLibraryAccess.Topics(v.Id,topics,mapper,classification,ct),normalized);
     }
 }

@@ -5,6 +5,8 @@ using DomainRelay.Mapping.DependencyInjection.Extensions;
 using DomainRelay.Validation;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using PedagoraPilot.Application.Learning.Documentary;
 using PedagoraPilot.Application.Common.Behaviors;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Application.Mapping;
@@ -50,6 +52,8 @@ public static class DependencyInjection
         services.AddDomainRelayDiagnostics();
         services.AddScoped<Abstractions.Audit.AuditChangeCapture>();
         services.AddScoped<ITransactionCompensation, TransactionCompensation>();
+        services.TryAddSingleton<TopicDocumentaryCatalog>(_ => TopicDocumentaryCatalog.LoadDefault());
+        services.AddScoped<TopicDocumentaryClassifier>();
         services.AddScoped<DocumentContextualAccess>();
         services.AddScoped<WorkplaceContextualAccess>();
         services.AddTransient(typeof(IPipelineBehavior<, >), typeof(UnitOfWorkBehavior<, >));
