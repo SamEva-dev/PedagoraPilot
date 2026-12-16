@@ -1,4 +1,6 @@
 using PedagoraPilot.Application.Abstractions.Security;
+using PedagoraPilot.Application.Access.Members;
+using PedagoraPilot.Application.Access.Invitations;
 using DomainRelay.Abstractions;
 using DomainRelay.Mapping.Abstractions.Services;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +13,7 @@ using PedagoraPilot.Domain.Learning;
 using PedagoraPilot.Domain.Training;
 
 namespace PedagoraPilot.Application.Training.Learners;
-public sealed class EnrollLearnerCommandHandler(ICohortRepository cohorts, IProgramOfferingRepository offerings, IPersonRepository persons, ILearnerProfileRepository learnerProfiles, IEnrollmentRepository enrollments, IObjectMapper mapper, ICurrentUser current) : IRequestHandler<EnrollLearnerCommand, LearnerDto>
+public sealed class EnrollLearnerCommandHandler(ICohortRepository cohorts, IProgramOfferingRepository offerings, IPersonRepository persons, ILearnerProfileRepository learnerProfiles, IEnrollmentRepository enrollments, IObjectMapper mapper, ICurrentUser current, CohortCapacityQueue capacityQueue) : IRequestHandler<EnrollLearnerCommand, LearnerDto>
 {
     public async Task<LearnerDto> Handle(EnrollLearnerCommand request, CancellationToken ct)
     {
@@ -26,6 +28,7 @@ public sealed class EnrollLearnerCommandHandler(ICohortRepository cohorts, IProg
             ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
         if (cohort.Status is CohortStatus.Completed or CohortStatus.Cancelled)
             throw new ConflictApplicationException(ErrorKeys.CohortClosed);
+        await capacityQueue.DrainLockedAsync(cohort, ct);
         var person = await persons.GetByEmailAsync(request.Email, true, ct);
         // Person and learner profiles are global rows. Reusing an email must not
         // disclose or overwrite another tenant's personal data.
@@ -61,7 +64,7 @@ public sealed class EnrollLearnerCommandHandler(ICohortRepository cohorts, IProg
         var existing = await enrollments.GetByLearnerAndCohortAsync(learner.Id, cohort.Id, false, ct);
         if (existing is not null)
             throw new ConflictApplicationException(ErrorKeys.LearnerAlreadyEnrolled);
-        var occupied = await enrollments.CountSeatOccupyingByCohortAsync(cohort.Id, ct);
+        var occupied = await capacityQueue.OccupiedAndReservedAsync(cohort, ct);
         if (occupied >= cohort.Capacity)
             throw new ConflictApplicationException(ErrorKeys.CohortCapacityReached);
         var enrollment = Enrollment.Create(cohort.OrganizationId, learner.Id, cohort.Id, request.EnrolledOn ?? DateOnly.FromDateTime(DateTime.UtcNow), request.EnrollmentExternalKey);
@@ -113,6 +116,11 @@ public sealed class GetLearnerDirectoryQueryHandler(
             .ToDictionary(x => x.Key, x => x.First());
 
         var activeStudentAuthGateIds = studentAuthGateIds.ToHashSet();
+        var identityIds = profiles.Where(x => x.AuthGateUserId.HasValue)
+            .Select(x => x.AuthGateUserId!.Value).Distinct().ToArray();
+        var organizationMembers = await members.Query(false)
+            .Where(x => x.OrganizationId == organizationId && identityIds.Contains(x.AuthGateUserId))
+            .ToDictionaryAsync(x => x.AuthGateUserId, ct);
 
         return profiles
             .Where(x => peopleById.ContainsKey(x.PersonId))
@@ -140,7 +148,9 @@ public sealed class GetLearnerDirectoryQueryHandler(
                     enrollment?.CohortId.Value,
                     cohort?.Name,
                     enrollment?.Status.ToString(),
-                    enrollment?.EnrolledOn);
+                    enrollment?.EnrolledOn,
+                    OrganizationAccessDisplay.FromMember(profile.AuthGateUserId is Guid id
+                        ? organizationMembers.GetValueOrDefault(id) : null));
             })
             .OrderBy(x => x.LastName)
             .ThenBy(x => x.FirstName)
@@ -293,13 +303,16 @@ internal static class LearnerDtoFactory
     }
 }
 
-public sealed class ChangeEnrollmentStatusCommandHandler(IEnrollmentRepository enrollments, ICohortRepository cohorts, IProgramOfferingRepository offerings, ILearnerProfileRepository learnerProfiles, IPersonRepository persons, IObjectMapper mapper, ICurrentUser current) : IRequestHandler<ChangeEnrollmentStatusCommand, LearnerDto>
+public sealed class ChangeEnrollmentStatusCommandHandler(IEnrollmentRepository enrollments, ICohortRepository cohorts, IProgramOfferingRepository offerings, ILearnerProfileRepository learnerProfiles, IPersonRepository persons, IObjectMapper mapper, ICurrentUser current, CohortCapacityQueue capacityQueue, IUnitOfWork unitOfWork) : IRequestHandler<ChangeEnrollmentStatusCommand, LearnerDto>
 {
     public async Task<LearnerDto> Handle(ChangeEnrollmentStatusCommand request, CancellationToken ct)
     {
-        var enrollment = await enrollments.GetByIdAsync(request.EnrollmentId, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.EnrollmentNotFound);
+        var enrollment = await enrollments.GetByIdAsync(request.EnrollmentId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.EnrollmentNotFound);
         TenantScope.Ensure(current, enrollment.OrganizationId);
         await LearnerContextualAccess.EnsureEnrollmentAsync(enrollment, cohorts, offerings, current, manage: true, ct);
+        await cohorts.LockForEnrollmentCapacityAsync(enrollment.CohortId, ct);
+        enrollment = await enrollments.GetByIdAsync(request.EnrollmentId, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.EnrollmentNotFound);
+        var previousStatus = enrollment.Status;
         if (!Enum.TryParse<EnrollmentStatus>(request.Status, true, out var status))
             throw new ValidationApplicationException(ErrorKeys.EnrollmentStatusInvalid);
         if (status == EnrollmentStatus.Active && enrollment.Status != EnrollmentStatus.Active)
@@ -313,9 +326,15 @@ public sealed class ChangeEnrollmentStatusCommandHandler(IEnrollmentRepository e
                 ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
             if (cohort.Status is CohortStatus.Completed or CohortStatus.Cancelled)
                 throw new ConflictApplicationException(ErrorKeys.CohortClosed);
-            var occupied = await enrollments.CountSeatOccupyingByCohortAsync(cohort.Id, ct);
+            if (enrollment.Status == EnrollmentStatus.Pending)
+            {
+                await capacityQueue.DrainLockedAsync(cohort, ct);
+                // The queue may have activated this very enrollment.
+                if (enrollment.Status == EnrollmentStatus.Active) status = EnrollmentStatus.Active;
+            }
+            var occupied = await capacityQueue.OccupiedAndReservedAsync(cohort, ct);
             // Suspended already reserves a place; no capacity increase when resuming.
-            if (enrollment.Status != EnrollmentStatus.Suspended && occupied >= cohort.Capacity)
+            if (enrollment.Status is not (EnrollmentStatus.Suspended or EnrollmentStatus.Active) && occupied >= cohort.Capacity)
                 throw new ConflictApplicationException(ErrorKeys.CohortCapacityReached);
         }
         try
@@ -325,6 +344,14 @@ public sealed class ChangeEnrollmentStatusCommandHandler(IEnrollmentRepository e
         catch (PedagoraPilot.Domain.Common.DomainException ex) when (ex.ErrorKey == ErrorKeys.EnrollmentStatusTransitionForbidden)
         {
             throw new ConflictApplicationException(ex.ErrorKey);
+        }
+        if (previousStatus is (EnrollmentStatus.Active or EnrollmentStatus.Suspended) &&
+            status is not (EnrollmentStatus.Active or EnrollmentStatus.Suspended))
+        {
+            await unitOfWork.SaveChangesAsync(ct);
+            var releasedCohort = await cohorts.GetByIdAsync(enrollment.CohortId, false, ct)
+                ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
+            await capacityQueue.DrainLockedAsync(releasedCohort, ct);
         }
         var learner = await learnerProfiles.GetByIdAsync(enrollment.LearnerProfileId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.LearnerNotFound);
         var person = await persons.GetByIdAsync(learner.PersonId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.PersonNotFound);

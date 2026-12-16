@@ -1,4 +1,5 @@
 using PedagoraPilot.Application.Abstractions.Persistence;
+using PedagoraPilot.Application.Access.Invitations;
 using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Domain.Identifiers;
 using PedagoraPilot.Domain.Learning;
@@ -14,18 +15,18 @@ namespace PedagoraPilot.Application.Access.Members;
 public interface IStudentMemberProvisioner
 {
     // Read-only early guard. The enrollment transaction must still recheck under its row lock.
-    Task ValidateInvitationCapacityAsync(Guid organizationId, Guid cohortId, CancellationToken ct = default);
+    Task ValidateInvitationCapacityAsync(Guid organizationId, Guid cohortId, CancellationToken ct = default, AccessInvitationId? reservedInvitationId = null);
     Task<LearnerProfileId> EnsureAsync(Guid organizationId, Guid authGateUserId, string email, string firstName,
-        string lastName, Guid? cohortId = null, string? phone = null, DateOnly? birthDate = null, DateOnly? enrolledOn = null, CancellationToken ct = default);
+        string lastName, Guid? cohortId = null, string? phone = null, DateOnly? birthDate = null, DateOnly? enrolledOn = null, CancellationToken ct = default, AccessInvitationId? reservedInvitationId = null);
 }
 
 public sealed class StudentMemberProvisioner(
     IPersonRepository persons,
     ILearnerProfileRepository learnerProfiles,
     ICohortRepository cohorts,
-    IEnrollmentRepository enrollments) : IStudentMemberProvisioner
+    IEnrollmentRepository enrollments, CohortCapacityQueue capacityQueue) : IStudentMemberProvisioner
 {
-    public async Task ValidateInvitationCapacityAsync(Guid organizationId, Guid cohortId, CancellationToken ct = default)
+    public async Task ValidateInvitationCapacityAsync(Guid organizationId, Guid cohortId, CancellationToken ct = default, AccessInvitationId? reservedInvitationId = null)
     {
         if (cohortId == Guid.Empty)
             throw new ValidationApplicationException("ACCESS_STUDENT_COHORT_REQUIRED");
@@ -40,12 +41,12 @@ public sealed class StudentMemberProvisioner(
         // This prevents knowingly activating an AuthGate membership when the cohort
         // is already full. It does not reserve a seat; EnsureAsync retains the final
         // transactionally locked capacity check to handle concurrent enrollments.
-        if (await enrollments.CountSeatOccupyingByCohortAsync(cohort.Id, ct) >= cohort.Capacity)
+        if (await capacityQueue.OccupiedAndReservedAsync(cohort, ct, reservedInvitationId) >= cohort.Capacity)
             throw new ConflictApplicationException(ErrorKeys.CohortCapacityReached);
     }
 
     public async Task<LearnerProfileId> EnsureAsync(Guid organizationId, Guid authGateUserId, string email,
-        string firstName, string lastName, Guid? cohortId = null, string? phone = null, DateOnly? birthDate = null, DateOnly? enrolledOn = null, CancellationToken ct = default)
+        string firstName, string lastName, Guid? cohortId = null, string? phone = null, DateOnly? birthDate = null, DateOnly? enrolledOn = null, CancellationToken ct = default, AccessInvitationId? reservedInvitationId = null)
     {
         var person = await persons.GetByEmailAsync(email, true, ct);
         if (person is null)
@@ -96,13 +97,13 @@ public sealed class StudentMemberProvisioner(
             {
                 // Suspended seats remain reserved. Pending needs an available seat.
                 if (existing.Status != EnrollmentStatus.Suspended
-                    && await enrollments.CountSeatOccupyingByCohortAsync(cohort.Id, ct) >= cohort.Capacity)
+                    && await capacityQueue.OccupiedAndReservedAsync(cohort, ct, reservedInvitationId) >= cohort.Capacity)
                     throw new ConflictApplicationException(ErrorKeys.CohortCapacityReached);
                 existing.ChangeStatus(EnrollmentStatus.Active);
             }
             return learner.Id;
         }
-        if (await enrollments.CountSeatOccupyingByCohortAsync(cohort.Id, ct) >= cohort.Capacity)
+        if (await capacityQueue.OccupiedAndReservedAsync(cohort, ct, reservedInvitationId) >= cohort.Capacity)
             throw new ConflictApplicationException(ErrorKeys.CohortCapacityReached);
 
         await enrollments.AddAsync(Enrollment.Create(organizationId, learner.Id, cohort.Id, enrolledOn ?? cohort.StartDate), ct);

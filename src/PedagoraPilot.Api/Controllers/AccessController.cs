@@ -103,7 +103,9 @@ public sealed class AccessController(
         }
 
         var pending = await invitations.ListForOrganizationAsync(current.OrganizationId.Value, false, ct);
-        var localInvitationRows = pending.Select(x => PendingInvitationRow(x, organization.OwnerUserId)).ToArray();
+        var localInvitationRows = pending.Where(x => !current.HasContextualScopeRestrictions ||
+            (x.SiteId.HasValue && x.ProgramId.HasValue && x.CohortId.HasValue && current.CanViewCohort(x.SiteId.Value, x.ProgramId.Value, x.CohortId.Value)))
+            .Select(x => PendingInvitationRow(x, organization.OwnerUserId)).ToArray();
 
         var rolesAvailable = root.TryGetProperty("rolesAvailable", out var roles) && roles.ValueKind == JsonValueKind.Array
             ? roles.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).Where(x => x is not null).Cast<string>().ToArray()
@@ -218,7 +220,8 @@ public sealed class AccessController(
         permissions = Array.Empty<object>(), assignments = Array.Empty<object>(), isInvitation = true,
         // Requested cohort is NOT a persisted enrollment or business assignment.
         invitationCohortId = invitation.CohortId,
-        invitationExpiresAtUtc = invitation.ExpiresAtUtc,
+        waitingForCapacity = invitation.Status == AccessInvitationStatus.WaitingForCapacity,
+        invitationExpiresAtUtc = invitation.Status == AccessInvitationStatus.WaitingForCapacity ? (DateTime?)null : invitation.ExpiresAtUtc,
         invitationNeedsReview = !string.IsNullOrWhiteSpace(invitation.FailureReason) ||
             (invitation.ReinvitedAuthGateUserId.HasValue && invitation.LastAttemptAtUtc.HasValue &&
              invitation.Status != AccessInvitationStatus.Accepted),
@@ -634,7 +637,8 @@ public sealed class AccessController(
             await invitations.AcquireCreationLockAsync(org, member.Email, txCt);
             if (await invitations.Query(false).AnyAsync(x => x.OrganizationId == org && x.Email == member.Email &&
                 ((x.Status == PedagoraPilot.Domain.Access.AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
-                 x.Status == PedagoraPilot.Domain.Access.AccessInvitationStatus.Processing), txCt)) return false;
+                 x.Status == PedagoraPilot.Domain.Access.AccessInvitationStatus.Processing ||
+                 (desired == "Revoked" && x.Status == AccessInvitationStatus.WaitingForCapacity)), txCt)) return false;
             if (!resuming)
             {
                 member.BeginAccessLifecycle(desired, target.PrimaryRole, roles);
@@ -705,7 +709,7 @@ public sealed class AccessController(
 
     private Task<bool> HasUnresolvedReinvitationAsync(Guid organizationId, Guid userId, CancellationToken ct) =>
         invitations.Query(false).AnyAsync(x => x.OrganizationId == organizationId && x.ReinvitedAuthGateUserId == userId &&
-            (x.Status == AccessInvitationStatus.Processing ||
+            (x.Status == AccessInvitationStatus.WaitingForCapacity || x.Status == AccessInvitationStatus.Processing ||
              (x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
              (x.LastAttemptAtUtc != null && x.Status != AccessInvitationStatus.Accepted)), ct);
 

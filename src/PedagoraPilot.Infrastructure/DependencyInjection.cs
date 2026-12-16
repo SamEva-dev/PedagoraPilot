@@ -134,6 +134,7 @@ public static class DependencyInjection
                 registry.Register<SignatureCompletedDomainEvent>("pedagora.signature.completed.v1");
                 registry.Register<SignatureDeclinedDomainEvent>("pedagora.signature.declined.v1");
                 registry.Register<AccessInvitationCreatedDomainEvent>("pedagora.access.invitation.created.v1");
+                registry.Register<CohortCapacityQueueChangedDomainEvent>("pedagora.access.invitation.capacity-queue-changed.v1");
                 registry.Register<AccessInvitationAcceptedDomainEvent>("pedagora.access.invitation.accepted.v1");
                 registry.Register<AccessMemberRoleChangedDomainEvent>("pedagora.access.member.role-changed.v1");
                 registry.Register<AccessMemberStatusChangedDomainEvent>("pedagora.access.member.status-changed.v1");
@@ -162,6 +163,8 @@ public static class DependencyInjection
         services.AddScoped<IAccessInvitationRepository, AccessInvitationRepository>();
         services.AddAuthGateServiceClients();
         services.AddScoped<IApplicationIdentityAccess, AuthGateApplicationIdentityAccess>();
+        services.AddScoped<CohortCapacityQueue>();
+        services.AddHostedService<CohortCapacityQueueWorker>();
         services.AddScoped<IStudentMemberProvisioner, StudentMemberProvisioner>();
         services.AddHostedService<StudentMemberProjectionBackfillService>();
         services.AddHostedService<CohortTrainerAssignmentBackfillService>();

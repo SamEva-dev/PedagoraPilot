@@ -173,15 +173,23 @@ public sealed class AccessInvitationRepository(PedagoraPilotDbContext db) : IAcc
             new object[] { organizationId.ToString("D"), normalizedEmail }, cancellationToken);
     }
     public Task<bool> HasPendingAsync(Guid organizationId, string email, CancellationToken cancellationToken = default) =>
-        Query().AnyAsync(x => x.OrganizationId == organizationId && x.Email == email &&
-            ((x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
+        Query().AnyAsync(x => x.OrganizationId == organizationId && x.Email == email && x.AssignmentAuthGateUserId == null &&
+            (x.Status == AccessInvitationStatus.WaitingForCapacity ||
+             (x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
              x.Status == AccessInvitationStatus.Processing ||
              (x.ReinvitedAuthGateUserId != null && x.LastAttemptAtUtc != null && x.Status != AccessInvitationStatus.Accepted)), cancellationToken);
     public async Task<IReadOnlyCollection<AccessInvitation>> ListForOrganizationAsync(Guid organizationId, bool isTracking = false, CancellationToken cancellationToken = default) =>
-        await Query(isTracking).Where(x => x.OrganizationId == organizationId &&
-            ((x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
+        await Query(isTracking).Where(x => x.OrganizationId == organizationId && x.AssignmentAuthGateUserId == null &&
+            (x.Status == AccessInvitationStatus.WaitingForCapacity || x.Status == AccessInvitationStatus.Processing ||
+             (x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
              (x.ReinvitedAuthGateUserId != null && x.LastAttemptAtUtc != null && x.Status != AccessInvitationStatus.Accepted)))
             .OrderBy(x => x.CreatedAtUtc).ToListAsync(cancellationToken);
+    public Task<int> CountReservedStudentSeatsAsync(Guid organizationId, Guid cohortId, CancellationToken cancellationToken = default, AccessInvitationId? exceptInvitationId = null) =>
+        Query(false).CountAsync(x => x.OrganizationId == organizationId && x.CohortId == cohortId &&
+            x.AssignmentAuthGateUserId == null && x.RequestedRole == PedagoraPilot.Security.Contracts.PedagoraPilotRoleCodes.Student &&
+            (!exceptInvitationId.HasValue || x.Id != exceptInvitationId.Value) &&
+            (x.Status == AccessInvitationStatus.Processing ||
+             (x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow)), cancellationToken);
     public async Task AddAsync(AccessInvitation entity, CancellationToken cancellationToken = default) => await db.AccessInvitations.AddAsync(entity, cancellationToken);
     public void Update(AccessInvitation entity) => db.AccessInvitations.Update(entity);
     public void Remove(AccessInvitation entity) => db.AccessInvitations.Remove(entity);

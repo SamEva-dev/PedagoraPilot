@@ -43,7 +43,8 @@ public sealed class CreateAccessInvitationCommandHandler(
     ILearnerProfileRepository learnerProfiles,
     IEnrollmentRepository enrollments,
     IApplicationIdentityAccess identity,
-    IReinvitationBusinessGuard reinvitationGuard)
+    IReinvitationBusinessGuard reinvitationGuard,
+    CohortCapacityQueue capacityQueue, IUnitOfWork unitOfWork)
     : IRequestHandler<CreateAccessInvitationCommand, CreateAccessInvitationResult>
 {
     public async Task<CreateAccessInvitationResult> Handle(CreateAccessInvitationCommand request, CancellationToken ct)
@@ -96,6 +97,7 @@ public sealed class CreateAccessInvitationCommandHandler(
         // assignment scope, and never persist an invitation pointing to another organization.
         Guid? siteId = request.SiteId;
         Guid? programId = request.ProgramId;
+        Cohort? studentCohort = null;
         if (request.CohortId.HasValue)
         {
             var cohort = await cohorts.GetByIdAsync(new CohortId(request.CohortId.Value), false, ct)
@@ -114,6 +116,11 @@ public sealed class CreateAccessInvitationCommandHandler(
             // complete enrollment lifecycle (including reinstatement) has its own command.
             if (string.Equals(role, PedagoraPilotRoleCodes.Student, StringComparison.OrdinalIgnoreCase))
             {
+                await cohorts.LockForEnrollmentCapacityAsync(cohort.Id, ct);
+                studentCohort = await cohorts.GetByIdAsync(cohort.Id, false, ct)
+                    ?? throw new NotFoundApplicationException("COHORT_NOT_FOUND");
+                if (studentCohort.Status is CohortStatus.Completed or CohortStatus.Cancelled)
+                    throw new ConflictApplicationException("COHORT_CLOSED");
                 var person = await persons.GetByEmailAsync(email, false, ct);
                 if (person is not null)
                 {
@@ -131,11 +138,19 @@ public sealed class CreateAccessInvitationCommandHandler(
 
         var (invitation, token) = AccessInvitation.Create(organizationId, email, request.FirstName, request.LastName, role,
             current.UserId.Value, 7, siteId, programId, request.CohortId, request.ExamSessionId,
-            request.Phone, request.BirthDate, request.EnrolledOn);
+            request.Phone, request.BirthDate, request.EnrolledOn, waitForCapacity: studentCohort is not null);
         if (previousMember is not null) invitation.BindReinvitation(previousMember);
         await invitations.AddAsync(invitation, ct);
+        if (studentCohort is not null)
+        {
+            await unitOfWork.SaveChangesAsync(ct);
+            await capacityQueue.DrainLockedAsync(studentCohort, ct, (activated, activatedToken) =>
+            {
+                if (activated.Id == invitation.Id) token = activatedToken;
+            });
+        }
         return new CreateAccessInvitationResult(invitation.Id.Value, invitation.Email, invitation.FirstName, invitation.LastName,
-            invitation.RequestedRole, "Invited", token);
+            invitation.RequestedRole, invitation.Status == AccessInvitationStatus.WaitingForCapacity ? "WaitingForCapacity" : "Invited", token);
     }
 
     private static string? NormalizeRole(string? raw)
@@ -163,8 +178,9 @@ public sealed class CreateAccessInvitationCommandHandler(
     }
 }
 
-public sealed record CancelAccessInvitationCommand(Guid InvitationId) : ICommand<bool>;
-public sealed class CancelAccessInvitationCommandHandler(ICurrentUser current, IAccessInvitationRepository invitations, IWorkplaceTutorAssignmentRepository tutorAssignments)
+public sealed record CancelAccessInvitationCommand(Guid InvitationId, Guid? ExpectedCohortId = null, bool WaitingOnly = false) : ICommand<bool>;
+public sealed class CancelAccessInvitationCommandHandler(ICurrentUser current, IAccessInvitationRepository invitations, IWorkplaceTutorAssignmentRepository tutorAssignments,
+    ICohortRepository cohorts, IProgramOfferingRepository offerings, CohortCapacityQueue capacityQueue, IUnitOfWork unitOfWork)
     : IRequestHandler<CancelAccessInvitationCommand, bool>
 {
     public async Task<bool> Handle(CancelAccessInvitationCommand request, CancellationToken ct)
@@ -172,18 +188,38 @@ public sealed class CancelAccessInvitationCommandHandler(ICurrentUser current, I
         var organizationId = current.OrganizationId ?? throw new ForbiddenApplicationException("AUTH_FORBIDDEN");
         var invitation = await invitations.GetByIdAsync(new AccessInvitationId(request.InvitationId), true, ct)
             ?? throw new NotFoundApplicationException("ACCESS_INVITATION_NOT_FOUND");
-        if (invitation.OrganizationId != organizationId) throw new ForbiddenApplicationException("AUTH_FORBIDDEN");
+        if (invitation.OrganizationId != organizationId ||
+            (request.ExpectedCohortId.HasValue && invitation.CohortId != request.ExpectedCohortId.Value))
+            throw new ForbiddenApplicationException("AUTH_FORBIDDEN");
         // Only an unaccepted invitation may be deleted. Accepted invitations carry
         // membership history and must be revoked through the membership workflow.
         await invitations.AcquireCreationLockAsync(organizationId, invitation.Email, ct);
+        Cohort? cohort = null;
+        if (invitation.CohortId.HasValue && invitation.RequestedRole == PedagoraPilotRoleCodes.Student)
+        {
+            cohort = await cohorts.GetByIdAsync(new CohortId(invitation.CohortId.Value), false, ct)
+                ?? throw new NotFoundApplicationException("COHORT_NOT_FOUND");
+            if (cohort.OrganizationId != organizationId) throw new ForbiddenApplicationException("AUTH_FORBIDDEN");
+            await ContextualScope.EnsureCanManageCohortAsync(current, cohort, offerings, ct);
+            await cohorts.LockForEnrollmentCapacityAsync(cohort.Id, ct);
+            cohort = await cohorts.GetByIdAsync(cohort.Id, false, ct) ?? throw new NotFoundApplicationException("COHORT_NOT_FOUND");
+        }
         var persisted = await invitations.GetByIdAsync(invitation.Id, false, ct);
-        if (persisted is null || persisted.Version != invitation.Version || persisted.Status != AccessInvitationStatus.Pending)
+        if (persisted is null || persisted.Version != invitation.Version || persisted.Status is not (AccessInvitationStatus.Pending or AccessInvitationStatus.WaitingForCapacity))
+            throw new ConflictApplicationException("ACCESS_INVITATION_NOT_PENDING");
+        if (request.WaitingOnly && persisted.Status != AccessInvitationStatus.WaitingForCapacity)
             throw new ConflictApplicationException("ACCESS_INVITATION_NOT_PENDING");
         if (persisted.ReinvitedAuthGateUserId.HasValue && persisted.LastAttemptAtUtc.HasValue)
             throw new ConflictApplicationException("ACCESS_REINVITATION_REVIEW");
         var assignments = await tutorAssignments.GetByInvitationAsync(organizationId, invitation.Id.Value, ct);
         foreach (var assignment in assignments) assignment.Revoke();
-        invitations.Remove(invitation);
+        if (cohort is not null)
+        {
+            invitation.Cancel(); // Keep the queue audit trail without an active reservation.
+            await unitOfWork.SaveChangesAsync(ct);
+            await capacityQueue.DrainLockedAsync(cohort, ct);
+        }
+        else invitations.Remove(invitation);
         return true;
     }
 }

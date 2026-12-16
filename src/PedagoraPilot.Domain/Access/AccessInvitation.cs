@@ -13,7 +13,8 @@ public enum AccessInvitationStatus
     Accepted = 2,
     Failed = 3,
     Cancelled = 4,
-    Expired = 5
+    Expired = 5,
+    WaitingForCapacity = 6
 }
 
 /// <summary>
@@ -49,6 +50,8 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
     public AccessInvitationStatus Status { get; private set; }
     public Guid InvitedByUserId { get; private set; }
     public Guid? AcceptedAuthGateUserId { get; private set; }
+    // Existing members use the same FIFO but never receive an account invitation.
+    public Guid? AssignmentAuthGateUserId { get; private set; }
     public Guid? ReinvitedAuthGateUserId { get; private set; }
     public long? ReinvitedMemberVersion { get; private set; }
     public Guid? SiteId { get; private set; }
@@ -69,14 +72,18 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
     public static (AccessInvitation Invitation, string Token) Create(Guid organizationId, string email, string firstName,
         string lastName, string requestedRole, Guid invitedByUserId, int expirationDays = 7,
         Guid? siteId = null, Guid? programId = null, Guid? cohortId = null, Guid? examSessionId = null,
-        string? phone = null, DateOnly? birthDate = null, DateOnly? enrolledOn = null)
+        string? phone = null, DateOnly? birthDate = null, DateOnly? enrolledOn = null,
+        bool waitForCapacity = false, Guid? assignmentAuthGateUserId = null)
     {
         if (organizationId == Guid.Empty) throw new DomainException("ACCESS_INVITATION_ORGANIZATION_REQUIRED");
         if (invitedByUserId == Guid.Empty) throw new DomainException("ACCESS_INVITATION_INVITER_REQUIRED");
         if (string.IsNullOrWhiteSpace(email)) throw new DomainException("ACCESS_INVITATION_EMAIL_REQUIRED");
         if (string.IsNullOrWhiteSpace(requestedRole)) throw new DomainException("ACCESS_INVITATION_ROLE_REQUIRED");
 
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        if ((waitForCapacity && (!cohortId.HasValue || cohortId.Value == Guid.Empty)) ||
+            (assignmentAuthGateUserId.HasValue && (!waitForCapacity || assignmentAuthGateUserId.Value == Guid.Empty)))
+            throw new DomainException("ACCESS_INVITATION_SCOPE_INVALID");
+        var token = NewToken();
         var hash = ComputeTokenHash(token);
         var entity = new AccessInvitation(AccessInvitationId.New(), organizationId, email, firstName, lastName,
             requestedRole, hash, invitedByUserId, DateTime.UtcNow.AddDays(expirationDays))
@@ -87,17 +94,51 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
             ExamSessionId = examSessionId,
             Phone = string.IsNullOrWhiteSpace(phone) ? null : Normalize(phone, 40),
             BirthDate = birthDate,
-            EnrolledOn = enrolledOn
+            EnrolledOn = enrolledOn,
+            AssignmentAuthGateUserId = assignmentAuthGateUserId
         };
+        if (waitForCapacity)
+        {
+            entity.Status = AccessInvitationStatus.WaitingForCapacity;
+            // No public token, no expiry countdown, and no dispatch event while waiting.
+            entity.ExpiresAtUtc = DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc);
+            entity.RaiseDomainEvent(new CohortCapacityQueueChangedDomainEvent(organizationId, cohortId!.Value));
+            return (entity, string.Empty);
+        }
         entity.RaiseDomainEvent(new AccessInvitationCreatedDomainEvent(entity.Id, entity.OrganizationId, token));
         return (entity, token);
     }
+
+    public string ActivateForCapacity(int expirationDays = 7)
+    {
+        if (Status != AccessInvitationStatus.WaitingForCapacity || AssignmentAuthGateUserId.HasValue || expirationDays <= 0)
+            throw new DomainException("ACCESS_INVITATION_NOT_PENDING");
+        var token = NewToken();
+        TokenHash = ComputeTokenHash(token);
+        Status = AccessInvitationStatus.Pending;
+        ExpiresAtUtc = DateTime.UtcNow.AddDays(expirationDays);
+        UpdatedAtUtc = DateTime.UtcNow;
+        Version++;
+        RaiseDomainEvent(new AccessInvitationCreatedDomainEvent(Id, OrganizationId, token));
+        return token;
+    }
+
+    public void CompleteCapacityAssignment(Guid authGateUserId)
+    {
+        if (Status != AccessInvitationStatus.WaitingForCapacity || AssignmentAuthGateUserId != authGateUserId || authGateUserId == Guid.Empty)
+            throw new DomainException("ACCESS_INVITATION_NOT_PENDING");
+        // No public acceptance/identity provisioning is needed for an existing member.
+        Status = AccessInvitationStatus.Processing;
+        Accept(authGateUserId);
+    }
+
+    private static string NewToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
 
     // A new invitation is bound to the exact inactive membership generation.
     // Legacy inactive rows still require a positively confirmed revoked IAM row.
     public void BindReinvitation(OrganizationMember member)
     {
-        if (Status != AccessInvitationStatus.Pending || ReinvitedAuthGateUserId.HasValue ||
+        if (Status is not (AccessInvitationStatus.Pending or AccessInvitationStatus.WaitingForCapacity) || AssignmentAuthGateUserId.HasValue || ReinvitedAuthGateUserId.HasValue ||
             !member.CanBeReinvited || member.OrganizationId != OrganizationId ||
             !string.Equals(member.Email, Email, StringComparison.OrdinalIgnoreCase))
             throw new DomainException("ACCESS_REINVITATION_REVIEW");
@@ -135,6 +176,7 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
     public void Accept(Guid authGateUserId)
     {
         if (authGateUserId == Guid.Empty) throw new DomainException("ACCESS_INVITATION_AUTH_USER_REQUIRED");
+        if (Status == AccessInvitationStatus.WaitingForCapacity) throw new DomainException("ACCESS_INVITATION_NOT_PENDING");
         AcceptedAuthGateUserId = authGateUserId;
         Status = AccessInvitationStatus.Accepted;
         Version++;
@@ -153,6 +195,7 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
 
     public void RecordRetryableFailure(string reason)
     {
+        if (Status == AccessInvitationStatus.WaitingForCapacity) throw new DomainException("ACCESS_INVITATION_NOT_PENDING");
         Status = AccessInvitationStatus.Pending;
         Version++;
         FailureReason = Normalize(reason, 2000);
@@ -162,6 +205,7 @@ public sealed class AccessInvitation : AggregateRoot<AccessInvitationId>
     public void Cancel()
     {
         if (Status is AccessInvitationStatus.Accepted or AccessInvitationStatus.Cancelled) return;
+        if (CohortId.HasValue) RaiseDomainEvent(new CohortCapacityQueueChangedDomainEvent(OrganizationId, CohortId.Value));
         Status = AccessInvitationStatus.Cancelled;
         Version++;
         UpdatedAtUtc = DateTime.UtcNow;

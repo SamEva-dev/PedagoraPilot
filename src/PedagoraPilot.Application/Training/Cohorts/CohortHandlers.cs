@@ -1,4 +1,5 @@
 using PedagoraPilot.Application.Abstractions.Security;
+using PedagoraPilot.Application.Access.Invitations;
 using DomainRelay.Abstractions;
 using DomainRelay.Mapping.Abstractions.Services;
 using Microsoft.EntityFrameworkCore;
@@ -117,7 +118,7 @@ public sealed class ReassignCohortManagerCommandHandler(
     }
 }
 
-public sealed class UpdateCohortCommandHandler(ICohortRepository cohorts, IProgramOfferingRepository offerings, IEnrollmentRepository enrollments, IObjectMapper mapper, ICurrentUser current) : IRequestHandler<UpdateCohortCommand, CohortDto>
+public sealed class UpdateCohortCommandHandler(ICohortRepository cohorts, IProgramOfferingRepository offerings, IEnrollmentRepository enrollments, IObjectMapper mapper, ICurrentUser current, CohortCapacityQueue capacityQueue, IUnitOfWork unitOfWork) : IRequestHandler<UpdateCohortCommand, CohortDto>
 {
     public async Task<CohortDto> Handle(UpdateCohortCommand request, CancellationToken ct)
     {
@@ -131,14 +132,16 @@ public sealed class UpdateCohortCommandHandler(ICohortRepository cohorts, IProgr
         await cohorts.LockForEnrollmentCapacityAsync(cohort.Id, ct);
         cohort = await cohorts.GetByIdAsync(request.Id, true, ct)
             ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
-        var occupiedSeats = await enrollments.CountSeatOccupyingByCohortAsync(cohort.Id, ct);
+        var occupiedSeats = await capacityQueue.OccupiedAndReservedAsync(cohort, ct);
         if (request.Capacity < occupiedSeats)
             throw new ConflictApplicationException(ErrorKeys.CohortCapacityBelowEnrollmentCount);
-        var learnerCount = await enrollments.CountActiveByCohortAsync(cohort.Id, ct);
         var effectiveStatus = status is CohortStatus.Draft or CohortStatus.Cancelled
             ? status
             : CohortTemporalStatus.FromDates(request.StartDate, request.EndDate, CohortTemporalStatus.Today());
         cohort.Update(request.Name, request.StartDate, request.EndDate, request.Capacity, effectiveStatus);
+        await unitOfWork.SaveChangesAsync(ct);
+        await capacityQueue.DrainLockedAsync(cohort, ct);
+        var learnerCount = await enrollments.CountActiveByCohortAsync(cohort.Id, ct);
         return CreateCohortCommandHandler.ToDto(cohort, learnerCount, mapper);
     }
 }

@@ -54,6 +54,20 @@ public sealed class CohortsController(IMediator mediator) : ControllerBase
             role = result.Role, status = result.Status });
     }
 
+    [HttpGet("{id:guid}/capacity-queue"), HasPermission(PedagoraPilotPermissionCodes.Cohorts.View)]
+    public Task<CohortCapacityQueueSnapshot> CapacityQueue(Guid id, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return mediator.Send(new GetCohortCapacityQueueQuery(new CohortId(id)), ct);
+    }
+
+    [HttpDelete("{id:guid}/capacity-queue/{requestId:guid}"), HasPermission(PedagoraPilotPermissionCodes.Cohorts.Manage)]
+    public async Task<IActionResult> CancelWaiting(Guid id, Guid requestId, CancellationToken ct)
+    {
+        await mediator.Send(new CancelAccessInvitationCommand(requestId, ExpectedCohortId: id, WaitingOnly: true), ct);
+        return NoContent();
+    }
+
     [HttpGet("{id:guid}/learners"), HasPermission(PedagoraPilotPermissionCodes.Learners.View)]
     public Task<IReadOnlyCollection<LearnerDto>> Learners(Guid id, CancellationToken ct) => mediator.Send(new GetCohortLearnersQuery(new CohortId(id)), ct);
     [PedagoraPilot.Api.Middleware.RequireOrganizationOnboarding]

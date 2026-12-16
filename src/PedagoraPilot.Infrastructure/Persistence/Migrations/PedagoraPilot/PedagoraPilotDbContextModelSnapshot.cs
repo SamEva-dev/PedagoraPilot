@@ -112,6 +112,9 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                     b.Property<Guid?>("AcceptedAuthGateUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("AssignmentAuthGateUserId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateOnly?>("BirthDate")
                         .HasColumnType("date");
 
@@ -206,6 +209,9 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
                     b.HasIndex("OrganizationId", "ReinvitedAuthGateUserId", "Status");
 
                     b.HasIndex("OrganizationId", "Status", "ExpiresAtUtc");
+
+                    b.HasIndex("OrganizationId", "CohortId", "Status", "CreatedAtUtc")
+                        .HasDatabaseName("IX_access_invitations_capacity_queue");
 
                     b.ToTable("access_invitations", "organization");
                 });

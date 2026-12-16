@@ -19,6 +19,7 @@ public sealed class AccessInvitationProcessor(
     IApplicationIdentityAccess identity,
     IOrganizationMemberRepository members,
     IStudentMemberProvisioner studentMembers,
+    ICohortRepository cohorts,
     IReinvitationBusinessGuard reinvitationGuard,
     IWorkplaceTutorAssignmentRepository tutorAssignments,
     IUnitOfWork unitOfWork,
@@ -31,7 +32,7 @@ public sealed class AccessInvitationProcessor(
     public async Task ProcessCreatedAsync(Guid invitationId, string token, Guid eventId, CancellationToken ct = default)
     {
         var invitation = await invitations.GetByIdAsync(new AccessInvitationId(invitationId), true, ct);
-        if (invitation is null || !invitation.IsUsable(DateTime.UtcNow)) return;
+        if (invitation is null || !invitation.IsUsable(DateTime.UtcNow) || !invitation.MatchesToken(token)) return;
 
         var bypass = IsInvitationBypassEnabled();
         if (bypass)
@@ -185,6 +186,8 @@ public sealed class AccessInvitationProcessor(
         await unitOfWork.ExecuteInTransactionAsync(async txCt =>
         {
             await invitations.AcquireCreationLockAsync(invitation.OrganizationId, invitation.Email, txCt);
+            if (invitation.CohortId.HasValue && invitation.RequestedRole == PedagoraPilotRoleCodes.Student)
+                await cohorts.LockForEnrollmentCapacityAsync(new CohortId(invitation.CohortId.Value), txCt);
             var persisted = await invitations.GetByIdAsync(invitation.Id, false, txCt);
             if (persisted is null || !persisted.IsUsable(DateTime.UtcNow))
                 throw new ConflictApplicationException("ACCESS_INVITATION_INVALID_OR_EXPIRED");
@@ -218,7 +221,7 @@ public sealed class AccessInvitationProcessor(
             {
                 if (!invitation.CohortId.HasValue || invitation.CohortId.Value == Guid.Empty)
                     throw new ValidationApplicationException("ACCESS_STUDENT_COHORT_REQUIRED");
-                await studentMembers.ValidateInvitationCapacityAsync(invitation.OrganizationId, invitation.CohortId.Value, ct);
+                await studentMembers.ValidateInvitationCapacityAsync(invitation.OrganizationId, invitation.CohortId.Value, ct, invitation.Id);
             }
 
             var provisioned = await identity.EnsureAsync(new EnsureApplicationIdentityRequest(
@@ -284,7 +287,7 @@ public sealed class AccessInvitationProcessor(
                 await members.SyncRoleProfilesAsync(member, roleCodes, true, txCt);
 
                 if (string.Equals(invitation.RequestedRole, PedagoraPilotRoleCodes.Student, StringComparison.OrdinalIgnoreCase))
-                    await studentMembers.EnsureAsync(invitation.OrganizationId, provisioned.UserId, invitation.Email, invitation.FirstName, invitation.LastName, invitation.CohortId, invitation.Phone, invitation.BirthDate, invitation.EnrolledOn, txCt);
+                    await studentMembers.EnsureAsync(invitation.OrganizationId, provisioned.UserId, invitation.Email, invitation.FirstName, invitation.LastName, invitation.CohortId, invitation.Phone, invitation.BirthDate, invitation.EnrolledOn, txCt, invitation.Id);
 
                 if (string.Equals(invitation.RequestedRole, PedagoraPilotRoleCodes.InternshipTutor, StringComparison.OrdinalIgnoreCase))
                 {

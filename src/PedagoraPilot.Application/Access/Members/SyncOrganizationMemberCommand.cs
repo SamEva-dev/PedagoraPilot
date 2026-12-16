@@ -53,7 +53,7 @@ public sealed class SyncOrganizationMemberCommandHandler(
             return new ProvisionOrganizationMemberResponse(member.Id.Value, member.AuthGateUserId, member.IsActive ? "Active" : "Inactive");
         if (member is { IsActive: false } && await invitations.Query(false).AnyAsync(x =>
             x.OrganizationId == request.OrganizationId && x.ReinvitedAuthGateUserId == request.AuthGateUserId &&
-            (x.Status == AccessInvitationStatus.Processing ||
+            (x.Status == AccessInvitationStatus.WaitingForCapacity || x.Status == AccessInvitationStatus.Processing ||
              (x.Status == AccessInvitationStatus.Pending && x.ExpiresAtUtc > DateTime.UtcNow) ||
              (x.LastAttemptAtUtc != null && x.Status != AccessInvitationStatus.Accepted)), ct))
             return new ProvisionOrganizationMemberResponse(member.Id.Value, member.AuthGateUserId, "Inactive");

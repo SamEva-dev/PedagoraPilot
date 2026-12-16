@@ -1,6 +1,7 @@
 using System.Text.Json;
 using PedagoraPilot.Application.Abstractions.Audit;
 using Microsoft.EntityFrameworkCore;
+using PedagoraPilot.Application.Access.Members;
 using PedagoraPilot.Application.Abstractions.Persistence;
 using PedagoraPilot.Contracts.Reporting;
 using PedagoraPilot.Domain.Certification;
@@ -178,7 +179,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             return Array.Empty<CohortLearnerDashboardDto>();
 
         var enrollmentRows = await db.Enrollments.AsNoTracking()
-            .Where(x => x.CohortId == cohort.Id)
+            .Where(x => x.CohortId == cohort.Id && x.OrganizationId == cohort.OrganizationId)
             .Join(db.LearnerProfiles.AsNoTracking(), enrollment => enrollment.LearnerProfileId, profile => profile.Id,
                 (enrollment, profile) => new { enrollment, profile })
             .Join(db.People.AsNoTracking(), x => x.profile.PersonId, person => person.Id,
@@ -187,6 +188,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
                     x.enrollment.Id,
                     x.enrollment.LearnerProfileId,
                     x.enrollment.Status,
+                    x.profile.AuthGateUserId,
                     person.FirstName,
                     person.LastName
                 })
@@ -195,6 +197,11 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
         if (enrollmentRows.Count == 0)
             return Array.Empty<CohortLearnerDashboardDto>();
 
+        var identityIds = enrollmentRows.Where(x => x.AuthGateUserId.HasValue)
+            .Select(x => x.AuthGateUserId!.Value).Distinct().ToArray();
+        var organizationMembers = await db.OrganizationMembers.AsNoTracking()
+            .Where(x => x.OrganizationId == cohort.OrganizationId && identityIds.Contains(x.AuthGateUserId))
+            .ToDictionaryAsync(x => x.AuthGateUserId, ct);
         var enrollmentIds = enrollmentRows.Select(x => x.Id).ToArray();
         var totalHours = await db.ReferentialVersions.AsNoTracking()
             .Where(x => x.Id == cohort.ReferentialVersionId)
@@ -342,7 +349,9 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
                     hours?.ExcusedCount ?? 0,
                     classroom,
                     driving,
-                    internship);
+                    internship,
+                    OrganizationAccessDisplay.FromMember(row.AuthGateUserId is Guid id
+                        ? organizationMembers.GetValueOrDefault(id) : null));
             })
             .ToArray();
     }

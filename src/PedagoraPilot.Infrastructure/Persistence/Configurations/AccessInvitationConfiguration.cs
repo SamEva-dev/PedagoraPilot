@@ -21,6 +21,9 @@ public sealed class AccessInvitationConfiguration : IEntityTypeConfiguration<Acc
         b.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
         b.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         b.Property(x => x.InvitedByUserId).IsRequired();
+        b.Property(x => x.AssignmentAuthGateUserId);
+        b.HasIndex(x => new { x.OrganizationId, x.CohortId, x.Status, x.CreatedAtUtc })
+            .HasDatabaseName("IX_access_invitations_capacity_queue");
         b.Property(x => x.ReinvitedAuthGateUserId);
         b.Property(x => x.ReinvitedMemberVersion);
         b.HasIndex(x => new { x.OrganizationId, x.ReinvitedAuthGateUserId, x.Status });
