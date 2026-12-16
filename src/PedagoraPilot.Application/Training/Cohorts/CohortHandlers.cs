@@ -15,6 +15,10 @@ public sealed class CreateCohortCommandHandler(ICohortRepository cohorts, IProgr
 {
     public async Task<CohortDto> Handle(CreateCohortCommand request, CancellationToken ct)
     {
+        // Creating a cohort (including duplication) is an administrative action.
+        // Cohorts.Manage also covers pedagogical work on existing cohorts.
+        if (!CohortCreationPolicy.Allows(current))
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         var offering = await offerings.GetByIdAsync(request.ProgramOfferingId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.ProgramOfferingNotFound);
         var site = await sites.GetByIdAsync(offering.SiteId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SiteNotFound);
         TenantScope.Ensure(current, site.OrganizationId);
