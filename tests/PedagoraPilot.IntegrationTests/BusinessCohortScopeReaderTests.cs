@@ -1,4 +1,5 @@
 using PedagoraPilot.Application.Access.Assignments;
+using PedagoraPilot.Application.Training.Learners;
 using PedagoraPilot.Application.Abstractions.Security;
 using PedagoraPilot.Domain.Access;
 using PedagoraPilot.Domain.Catalog;
@@ -121,6 +122,71 @@ public sealed class BusinessCohortScopeReaderTests(PostgresFixture fixture)
         profile.SetActive(false);
         await db.SaveChangesAsync();
         Assert.Empty(await reader.ReadManagedSiteIdsAsync(org, user, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Directory_filters_by_cohort_and_tenant_before_returning_personal_data()
+    {
+        await using var db = fixture.CreateContext();
+        var org = Guid.NewGuid(); var foreignOrg = Guid.NewGuid();
+        var a = AddCohort(db, org); var b = AddCohort(db, org); var foreign = AddCohort(db, foreignOrg);
+        var learnerA = AddLearner(org, a.Cohort);
+        var learnerB = AddLearner(org, b.Cohort);
+        var learnerForeign = AddLearner(foreignOrg, foreign.Cohort);
+        await db.SaveChangesAsync();
+
+        GetLearnerDirectoryQueryHandler Handler(ICurrentUser user) => new(
+            new OrganizationMemberRepository(db), new EnrollmentRepository(db),
+            new LearnerProfileRepository(db), new PersonRepository(db), new CohortRepository(db),
+            new ProgramOfferingRepository(db), user);
+        var scoped = await Handler(new DirectoryUser(org, a.Cohort.Id.Value, true))
+            .Handle(new GetLearnerDirectoryQuery(), CancellationToken.None);
+        Assert.Equal(learnerA, Assert.Single(scoped).LearnerProfileId);
+        Assert.Empty(await Handler(new DirectoryUser(org, null, true))
+            .Handle(new GetLearnerDirectoryQuery(), CancellationToken.None));
+        Assert.Empty(await Handler(new DirectoryUser(org, foreign.Cohort.Id.Value, true))
+            .Handle(new GetLearnerDirectoryQuery(), CancellationToken.None));
+
+        var full = await Handler(new DirectoryUser(org, null, false))
+            .Handle(new GetLearnerDirectoryQuery(), CancellationToken.None);
+        Assert.Equal(2, full.Count);
+        Assert.Contains(full, x => x.LearnerProfileId == learnerA);
+        Assert.Contains(full, x => x.LearnerProfileId == learnerB);
+        Assert.DoesNotContain(full, x => x.LearnerProfileId == learnerForeign);
+
+        Guid AddLearner(Guid tenant, Cohort cohort)
+        {
+            var person = Person.Create("QA", "Learner", Email(), null, null);
+            var learner = LearnerProfile.Create(person.Id, Guid.NewGuid());
+            db.People.Add(person);
+            db.LearnerProfiles.Add(learner);
+            db.Enrollments.Add(Enrollment.Create(tenant, learner.Id, cohort.Id, cohort.StartDate));
+            return learner.Id.Value;
+        }
+    }
+
+    private sealed class DirectoryUser(Guid org, Guid? cohort, bool restricted) : ICurrentUser
+    {
+        public bool IsAuthenticated => true;
+        public Guid? UserId => null;
+        public Guid? OrganizationId => org;
+        public string? Application => "pedagora-pilot";
+        public string? Email => null;
+        public string? DisplayName => null;
+        public IReadOnlySet<string> Roles { get; } = new HashSet<string>();
+        public IReadOnlySet<string> Permissions { get; } = new HashSet<string>();
+        public bool IsPlatformAdministrator => false;
+        public IReadOnlyCollection<ContextualScopeAssignment> ContextualScopes => [];
+        public bool HasContextualScopeRestrictions => restricted;
+        public bool HasPermission(string permission) => true;
+        public bool CanViewSite(Guid id) => true;
+        public bool CanManageSite(Guid id) => false;
+        public bool CanViewProgram(Guid site, Guid program) => true;
+        public bool CanManageProgram(Guid site, Guid program) => false;
+        public bool CanViewCohort(Guid site, Guid program, Guid id) => !restricted || cohort == id;
+        public bool CanManageCohort(Guid site, Guid program, Guid id) => false;
+        public bool CanViewExam(Guid site, Guid program, Guid id, Guid exam) => false;
+        public bool CanManageExam(Guid site, Guid program, Guid id, Guid exam) => false;
     }
 
     private static BusinessCohortScopeReader Reader(PedagoraPilotDbContext db) => new(

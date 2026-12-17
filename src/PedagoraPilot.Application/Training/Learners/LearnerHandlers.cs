@@ -79,6 +79,7 @@ public sealed class GetLearnerDirectoryQueryHandler(
     ILearnerProfileRepository learnerProfiles,
     IPersonRepository persons,
     ICohortRepository cohorts,
+    IProgramOfferingRepository offerings,
     ICurrentUser current) : IRequestHandler<GetLearnerDirectoryQuery, IReadOnlyCollection<LearnerDirectoryDto>>
 {
     public async Task<IReadOnlyCollection<LearnerDirectoryDto>> Handle(GetLearnerDirectoryQuery request, CancellationToken ct)
@@ -86,15 +87,44 @@ public sealed class GetLearnerDirectoryQueryHandler(
         var organizationId = current.OrganizationId
             ?? throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
 
-        var studentMembers = await members.GetStudentDirectoryAsync(organizationId, ct);
-        var studentAuthGateIds = studentMembers.Select(x => x.AuthGateUserId).Distinct().ToArray();
-
         var orgEnrollments = await enrollments.Query(false)
             .Where(x => x.OrganizationId == organizationId)
             .OrderByDescending(x => x.Status == EnrollmentStatus.Active)
             .ThenByDescending(x => x.EnrolledOn)
             .ToListAsync(ct);
+        // The directory is a data boundary, not just an organization-wide lookup.
+        // Resolve authorized cohorts before loading any learner/identity details.
+        var restricted = current.HasContextualScopeRestrictions;
+        var selfOnly = LearnerSelfAccess.Applies(current);
+        var cohortRows = await cohorts.Query(false)
+            .Where(x => x.OrganizationId == organizationId).ToListAsync(ct);
+        if (restricted)
+        {
+            var siteIds = cohortRows.Select(x => x.SiteId).Distinct().ToArray();
+            var visibleOfferings = await offerings.Query(false)
+                .Where(x => siteIds.Contains(x.SiteId)).ToListAsync(ct);
+            var offeringById = visibleOfferings.ToDictionary(x => x.Id);
+            cohortRows = cohortRows.Where(x =>
+                offeringById.TryGetValue(x.ProgramOfferingId, out var offering) &&
+                offering.SiteId == x.SiteId &&
+                current.CanViewCohort(x.SiteId, offering.ProgramId, x.Id.Value)).ToList();
+        }
+        var cohortById = cohortRows.ToDictionary(x => x.Id);
+        orgEnrollments = orgEnrollments.Where(x => cohortById.ContainsKey(x.CohortId)).ToList();
+        if (selfOnly)
+        {
+            var self = await LearnerSelfAccess.ResolveProfileAsync(learnerProfiles, persons, current, ct);
+            if (self is null) return Array.Empty<LearnerDirectoryDto>();
+            orgEnrollments = orgEnrollments.Where(x => x.LearnerProfileId == self.Id).ToList();
+        }
+
+        // Unassigned member identities are visible only to organization-wide staff.
+        var studentAuthGateIds = restricted || selfOnly ? Array.Empty<Guid>() :
+            (await members.GetStudentDirectoryAsync(organizationId, ct))
+                .Select(x => x.AuthGateUserId).Distinct().ToArray();
         var enrolledLearnerIds = orgEnrollments.Select(x => x.LearnerProfileId).Distinct().ToArray();
+        if (enrolledLearnerIds.Length == 0 && studentAuthGateIds.Length == 0)
+            return Array.Empty<LearnerDirectoryDto>();
 
         var profiles = await learnerProfiles.Query(false)
             .Where(x => enrolledLearnerIds.Contains(x.Id)
@@ -106,11 +136,6 @@ public sealed class GetLearnerDirectoryQueryHandler(
         var people = await persons.Query(false).Where(x => personIds.Contains(x.Id)).ToListAsync(ct);
         var peopleById = people.ToDictionary(x => x.Id);
 
-        var cohortIds = orgEnrollments.Select(x => x.CohortId).Distinct().ToArray();
-        var cohortRows = cohortIds.Length == 0
-            ? new List<Cohort>()
-            : await cohorts.Query(false).Where(x => cohortIds.Contains(x.Id)).ToListAsync(ct);
-        var cohortById = cohortRows.ToDictionary(x => x.Id);
         var latestEnrollmentByLearner = orgEnrollments
             .GroupBy(x => x.LearnerProfileId)
             .ToDictionary(x => x.Key, x => x.First());

@@ -10,6 +10,8 @@ using PedagoraPilot.Application.Access.Members;
 using PedagoraPilot.Application.Common.Errors;
 using PedagoraPilot.Domain.Access;
 using PedagoraPilot.Domain.Identifiers;
+using PedagoraPilot.Domain.Training;
+using PedagoraPilot.Domain.Organizations;
 using PedagoraPilot.Security.Contracts;
 
 namespace PedagoraPilot.Infrastructure.Access;
@@ -20,6 +22,11 @@ public sealed class AccessInvitationProcessor(
     IOrganizationMemberRepository members,
     IStudentMemberProvisioner studentMembers,
     ICohortRepository cohorts,
+    IProgramOfferingRepository offerings,
+    ITrainingSiteRepository sites,
+    ITrainingProgramRepository programs,
+    ICohortTrainerAssignmentRepository trainerAssignments,
+    ICohortViewerAssignmentRepository viewerAssignments,
     IReinvitationBusinessGuard reinvitationGuard,
     IWorkplaceTutorAssignmentRepository tutorAssignments,
     IUnitOfWork unitOfWork,
@@ -181,6 +188,65 @@ public sealed class AccessInvitationProcessor(
         return legacyBypass || qaBypass;
     }
 
+    private static bool IsCohortStaffInvitation(AccessInvitation invitation) =>
+        invitation.CohortId.HasValue &&
+        (string.Equals(invitation.RequestedRole, PedagoraPilotRoleCodes.Trainer, StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(invitation.RequestedRole, PedagoraPilotRoleCodes.PedagogicalManager, StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(invitation.RequestedRole, PedagoraPilotRoleCodes.ReadOnly, StringComparison.OrdinalIgnoreCase));
+
+    private async Task<Cohort?> ValidateInvitedCohortAsync(AccessInvitation invitation, CancellationToken ct)
+    {
+        if (!IsCohortStaffInvitation(invitation)) return null;
+        var cohort = await cohorts.GetByIdAsync(new CohortId(invitation.CohortId!.Value), false, ct);
+        if (cohort is null || cohort.OrganizationId != invitation.OrganizationId ||
+            cohort.Status is CohortStatus.Completed or CohortStatus.Cancelled)
+            throw new ConflictApplicationException("ACCESS_INVITATION_SCOPE_INVALID");
+        var offering = await offerings.GetByIdAsync(cohort.ProgramOfferingId, false, ct);
+        var site = await sites.GetByIdAsync(cohort.SiteId, false, ct);
+        var program = offering is null ? null : await programs.GetByIdAsync(offering.ProgramId, false, ct);
+        if (offering is null || !offering.IsActive || offering.SiteId != cohort.SiteId ||
+            site is null || site.OrganizationId != invitation.OrganizationId ||
+            site.Status is not (TrainingSiteStatus.Active or TrainingSiteStatus.Attention) ||
+            program is null || (program.OrganizationId.HasValue && program.OrganizationId.Value != invitation.OrganizationId) ||
+            invitation.SiteId != cohort.SiteId || invitation.ProgramId != offering.ProgramId)
+            throw new ConflictApplicationException("ACCESS_INVITATION_SCOPE_INVALID");
+        return cohort;
+    }
+
+    private async Task EnsureInvitedCohortAssignmentAsync(AccessInvitation invitation, OrganizationMember member,
+        Guid subject, CancellationToken ct)
+    {
+        if (!IsCohortStaffInvitation(invitation)) return;
+        // Serialize with the existing cohort lock; revalidate live hierarchy inside the commit.
+        await cohorts.LockForEnrollmentCapacityAsync(new CohortId(invitation.CohortId!.Value), ct);
+        var cohort = await ValidateInvitedCohortAsync(invitation, ct)
+            ?? throw new ConflictApplicationException("ACCESS_INVITATION_SCOPE_INVALID");
+        if (member.OrganizationId != invitation.OrganizationId || member.AuthGateUserId != subject || !member.IsActive)
+            throw new ConflictApplicationException("ASSIGNMENT_ROLE_MISMATCH");
+        if (string.Equals(invitation.RequestedRole, PedagoraPilotRoleCodes.ReadOnly, StringComparison.OrdinalIgnoreCase))
+        {
+            var assignment = await viewerAssignments.GetByUserAndCohortAsync(invitation.OrganizationId, subject, cohort.Id, true, ct);
+            if (assignment is null)
+                await viewerAssignments.AddAsync(CohortViewerAssignment.Create(invitation.OrganizationId, cohort.Id, member.Id, subject), ct);
+            else
+            {
+                if (assignment.MemberId != member.Id) throw new ConflictApplicationException("ASSIGNMENT_ROLE_MISMATCH");
+                assignment.Activate();
+            }
+            return;
+        }
+        var trainer = await trainerAssignments.GetByUserAndCohortAsync(invitation.OrganizationId, subject, cohort.Id, true, ct);
+        if (trainer is null)
+            await trainerAssignments.AddAsync(CohortTrainerAssignment.Create(invitation.OrganizationId, cohort.Id, member.Id, subject), ct);
+        else
+        {
+            if (trainer.MemberId != member.Id) throw new ConflictApplicationException("ASSIGNMENT_ROLE_MISMATCH");
+            trainer.Activate();
+        }
+        // A pedagogical manager's specific manager-of-cohort designation is a separate action.
+        // Never displace the existing manager when accepting an invitation.
+    }
+
     private async Task<Guid> AcceptCoreAsync(AccessInvitation invitation, string? password, bool emailConfirmed, CancellationToken ct, Guid? expectedOidcSubject = null, bool rejectExistingIdentity = false)
     {
         await unitOfWork.ExecuteInTransactionAsync(async txCt =>
@@ -224,6 +290,8 @@ public sealed class AccessInvitationProcessor(
                 await studentMembers.ValidateInvitationCapacityAsync(invitation.OrganizationId, invitation.CohortId.Value, ct, invitation.Id);
             }
 
+            // Validate scoped staff/viewer invitations before external IAM provisioning.
+            await ValidateInvitedCohortAsync(invitation, ct);
             var provisioned = await identity.EnsureAsync(new EnsureApplicationIdentityRequest(
                 invitation.OrganizationId, invitation.Email, invitation.FirstName, invitation.LastName,
                 invitation.RequestedRole, password, emailConfirmed, expectedOidcSubject,
@@ -298,6 +366,7 @@ public sealed class AccessInvitationProcessor(
                     foreach (var assignment in pendingAssignments)
                         assignment.Activate(provisioned.UserId, invitation.Email);
                 }
+                await EnsureInvitedCohortAssignmentAsync(invitation, member, provisioned.UserId, txCt);
                 invitation.Accept(provisioned.UserId);
                 await unitOfWork.SaveChangesAsync(txCt);
                 return provisioned.UserId;
