@@ -175,7 +175,14 @@
     "UpdateWorkplaceDocumentCommand": "Placement document updated",
     "UpdateWorkplaceHoursCommand": "Placement hours updated",
     "UpdateWorkplacePeriodCommand": "Placement updated",
-    "other": "Other activity"
+    "other": "Other activity",
+    "UpdateCertificationSchemeCommand": "Certification scheme updated",
+    "DuplicateCertificationSchemeCommand": "Certification scheme duplicated",
+    "DeleteCertificationSchemeCommand": "Certification scheme deleted",
+    "ArchiveCertificationSchemeCommand": "Certification scheme archived",
+    "BeginSessionPerformanceCommand": "Start a performance",
+    "EndSessionPerformanceCommand": "End a performance",
+    "AssessSessionPerformanceCommand": "Assess a performance"
   },
   "roles": {
     "organizationadministrator": "Organization administrator",

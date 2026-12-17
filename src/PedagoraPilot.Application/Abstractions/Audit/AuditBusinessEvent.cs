@@ -41,7 +41,7 @@ public static class AuditBusinessEvent
         ["organization"] = ["CompleteOrganizationOnboardingCommand", "CreateTrainingSiteCommand", "DeleteTrainingSiteCommand", "ProvisionOrganizationCommand", "SetOrganizationVerificationStatusCommand", "SubmitOrganizationVerificationCommand", "UpdateOrganizationAdministrationCommand", "UpdateOrganizationCommercialStateCommand", "UpdateTrainingSiteCommand"],
         ["referentials"] = ["ArchiveReferentialVersionCommand", "CreateReferentialVersionCommand", "PublishReferentialVersionCommand", "SaveDeaStructureDraftCommand"],
         ["signatures"] = ["CreateDailyObservationSummaryCommand", "CreateSignatureDraftCommand", "MarkSignatureViewedCommand", "RemindSignatureCommand", "RequestAttendanceSignatureCommand", "RequestObservationSignatureCommand", "RequestSignatureBatchCommand", "RespondAttendanceSignatureCommand", "RespondObservationSignatureCommand"],
-        ["training"] = ["CancelTrainingSessionCommand", "CompleteTrainingSessionCommand", "CreateTrainingSessionCommand", "UpdateTrainingSessionCommand"],
+        ["training"] = ["BeginSessionPerformanceCommand", "EndSessionPerformanceCommand", "AssessSessionPerformanceCommand", "CancelTrainingSessionCommand", "CompleteTrainingSessionCommand", "StartTrainingSessionCommand", "CreateTrainingSessionCommand", "UpdateTrainingSessionCommand"],
         ["workforce"] = ["CreateRemoteWorkCommand", "DecideRemoteWorkCommand", "UpdateRemoteWorkActivityCommand"],
         ["workplace"] = ["ChangeWorkplaceLifecycleCommand", "CreateWorkplacePeriodCommand", "ReassignWorkplaceTutorCommand", "RecordWorkplaceEvaluationCommand", "SubmitTutorEvaluationCommand", "UpdateTutorActivityCommand", "UpdateTutorHoursCommand", "UpdateWorkplaceActivityCommand", "UpdateWorkplaceDocumentCommand", "UpdateWorkplaceHoursCommand", "UpdateWorkplacePeriodCommand"],
     };
@@ -69,6 +69,7 @@ public static class AuditBusinessEvent
         ReferentialVersionDto x => Make(x.Id, x.Name + " · " + x.Version),
         ProgramOfferingDto x => Make(x.Id, null),
         TrainingSessionDto x => Make(x.Id, x.Title),
+        SessionExecutionDto x => Make(x.Session.Id, x.Session.Title),
         AttendanceSheetDto x => Make(x.Id, null),
         DistanceLearningSessionDto x => Make(x.Id, x.Title),
         AsyncLearningModuleDto x => Make(x.Id, x.Title),

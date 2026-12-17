@@ -203,10 +203,12 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             .Where(x => x.OrganizationId == cohort.OrganizationId && identityIds.Contains(x.AuthGateUserId))
             .ToDictionaryAsync(x => x.AuthGateUserId, ct);
         var enrollmentIds = enrollmentRows.Select(x => x.Id).ToArray();
-        var totalHours = await db.ReferentialVersions.AsNoTracking()
-            .Where(x => x.Id == cohort.ReferentialVersionId)
-            .Select(x => x.TotalHours)
-            .SingleOrDefaultAsync(ct);
+        var referential = await db.ReferentialVersions.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == cohort.ReferentialVersionId, ct);
+        var totalHours = referential?.TotalHours ?? 0;
+        var requirements = referential?.GetTrainingRequirements();
+        var stageRequired = requirements is not null && (requirements.Placements.Any(x => x.Mandatory) ||
+            requirements.Volumes.Any(x => x.Mandatory && x.Category == "internship"));
         var totalTopics = await db.PedagogicalTopics.AsNoTracking()
             .CountAsync(x => x.ReferentialVersionId == cohort.ReferentialVersionId && x.Active, ct);
 
@@ -246,9 +248,10 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
                 });
 
         var workplaceRows = await db.WorkplacePeriods.AsNoTracking()
-            .Where(x => enrollmentIds.Contains(x.EnrollmentId))
-            .Select(x => new { x.EnrollmentId, x.CompletedMinutes })
+            .Where(x => enrollmentIds.Contains(x.EnrollmentId) && x.OrganizationId == cohort.OrganizationId)
+            .Select(x => new { x.EnrollmentId, x.CompletedMinutes, x.Status, x.AgreementReceived })
             .ToListAsync(ct);
+        var workplaceByEnrollment = workplaceRows.Where(x => x.Status is not (WorkplacePeriodStatus.Cancelled or WorkplacePeriodStatus.Archived or WorkplacePeriodStatus.Deleted)).ToLookup(x => x.EnrollmentId);
         var workplaceMinutes = workplaceRows
             .GroupBy(x => x.EnrollmentId)
             .ToDictionary(g => g.Key, g => g.Sum(x => x.CompletedMinutes));
@@ -324,6 +327,13 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
                     ? 0m
                     : Math.Round(attendancePresent * 100m / attendanceExpected, 2);
 
+                var periods = workplaceByEnrollment[row.Id].ToArray();
+                var stageState = periods.Any(x => !x.AgreementReceived) ? "agreementMissing"
+                    : periods.Any(x => x.Status == WorkplacePeriodStatus.InProgress) ? "inProgress"
+                    : periods.Any(x => x.Status == WorkplacePeriodStatus.Planned) ? "planned"
+                    : periods.Any(x => x.Status == WorkplacePeriodStatus.Incomplete) ? "incomplete"
+                    : periods.Length > 0 && periods.All(x => x.Status == WorkplacePeriodStatus.Completed) ? "completed"
+                    : periods.Length == 0 && stageRequired ? "missing" : null;
                 return new CohortLearnerDashboardDto(
                     row.Id.Value,
                     row.LearnerProfileId.Value,
@@ -351,7 +361,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
                     driving,
                     internship,
                     OrganizationAccessDisplay.FromMember(row.AuthGateUserId is Guid id
-                        ? organizationMembers.GetValueOrDefault(id) : null));
+                        ? organizationMembers.GetValueOrDefault(id) : null), StageState: stageState);
             })
             .ToArray();
     }

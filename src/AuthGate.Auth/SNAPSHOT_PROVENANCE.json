@@ -1,0 +1,114 @@
+{
+  "archive": "Itech.Common.zip",
+  "archiveSha256": "1f284c6b90cddb70e8b03eec3860278414a3979419b2c7c51c285cfe03becdde",
+  "files": [
+    {
+      "source": "Itech.Common/src/DriveOS.Security.Contracts/DriveOsApplication.cs",
+      "sourceSha256": "616337a4d98a8c52896b0d271b1bcfac8c947ede06780194d076658358c2efb5",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/DriveOS/DriveOsApplication.cs",
+      "destinationSha256": "6c1f0b4a72b9c4225d2415b9999e7379fa4c9b5ca25e31292cf6a464a239831f"
+    },
+    {
+      "source": "Itech.Common/src/DriveOS.Security.Contracts/DriveOsPermissionCatalog.cs",
+      "sourceSha256": "07903b0fe110831b1a03068e582199c01e50402c1873f8fdbfe2080e20615731",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/DriveOS/DriveOsPermissionCatalog.cs",
+      "destinationSha256": "396553e41e7786898e404903e2287e9a22cb0a381a95deaaf31c9f05e2faf7ab"
+    },
+    {
+      "source": "Itech.Common/src/DriveOS.Security.Contracts/DriveOsPermissionCodes.cs",
+      "sourceSha256": "3d199549570fbdc2b8b902bd51322fc103da8122f77e7fcd7f751d48bc975164",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/DriveOS/DriveOsPermissionCodes.cs",
+      "destinationSha256": "37db0414f99d95f8df303b1dc10100b41c23215082b8cc258a8781849ed50244"
+    },
+    {
+      "source": "Itech.Common/src/DriveOS.Security.Contracts/DriveOsRoleCodes.cs",
+      "sourceSha256": "dee2f563980f27109396c5265fdaa86b66faaff7c7c564367c430c35d45d6d8f",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/DriveOS/DriveOsRoleCodes.cs",
+      "destinationSha256": "fe909ab2f74c97495d3faf5c0e1d1cd0db7354c811f284d991531d57dc677bd4"
+    },
+    {
+      "source": "Itech.Common/src/DriveOS.Security.Contracts/DriveOsRolePermissionDefaults.cs",
+      "sourceSha256": "1b7a2fd15d3f1c7a491951f7563b398671c7a1ff18cdde2fc319cc1ca434d235",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/DriveOS/DriveOsRolePermissionDefaults.cs",
+      "destinationSha256": "71f357e1be6d3f7aa7be8435af866c21bc9fba340a70be10d32c638af8a667a1"
+    },
+    {
+      "source": "Itech.Common/src/PedagoraPilot.Security.Contracts/PedagoraPilotApplication.cs",
+      "sourceSha256": "6349717ea4af2f639fc61545cb15c045b870ea5812e59ca2383a358f73ed0d79",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/PedagoraPilot/PedagoraPilotApplication.cs",
+      "destinationSha256": "339e3d512cfdd565142f8fc533d95b8136e58e5851b45b86775c901bd73af03d"
+    },
+    {
+      "source": "Itech.Common/src/PedagoraPilot.Security.Contracts/PedagoraPilotPermissionCatalog.cs",
+      "sourceSha256": "b6b44b0cee7f363d156cb1a903ebb632a76deebb04de273906368aebdd730bec",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/PedagoraPilot/PedagoraPilotPermissionCatalog.cs",
+      "destinationSha256": "d9f773cf9dbad9db4ca9cc3fe1c91159df893176cf637e7c331f54ffe1118841"
+    },
+    {
+      "source": "Itech.Common/src/PedagoraPilot.Security.Contracts/PedagoraPilotPermissionCodes.cs",
+      "sourceSha256": "0bfe797bbfb74d6af40759ea2d7923fc8a421d0fcc037ed3382f9b3cb321ed79",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/PedagoraPilot/PedagoraPilotPermissionCodes.cs",
+      "destinationSha256": "11d68e926e3c7c6d70c2ab4422462ef7f5efcd4b7ddbe49a148e25353410abf3"
+    },
+    {
+      "source": "Itech.Common/src/PedagoraPilot.Security.Contracts/PedagoraPilotRoleCodes.cs",
+      "sourceSha256": "d4a5e051f15bcb2cac806ee14917279965d086c23a4d0b85f7ffb8d3a959b501",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/PedagoraPilot/PedagoraPilotRoleCodes.cs",
+      "destinationSha256": "b28caab9002d70ec0299934147281aed5410599002f0276ccfd6baba5f0cd78e"
+    },
+    {
+      "source": "Itech.Common/src/PedagoraPilot.Security.Contracts/PedagoraPilotRolePermissionDefaults.cs",
+      "sourceSha256": "55645bfa82fdddd24f962ff098e1b0368ba8b6c33e9da672de4c17bd98cb9ba8",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/PedagoraPilot/PedagoraPilotRolePermissionDefaults.cs",
+      "destinationSha256": "a14656a2d8b40907e48fc8fa2a03e499546b4c46467f954002434d12249fc2f1"
+    },
+    {
+      "source": "Itech.Common/src/LocaGuest.Security.Contracts/LocaGuestApplication.cs",
+      "sourceSha256": "13f8884554b0db3f276440b2a987a51ee91c294bf3530fb0ac27f3d48eca43ac",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/LocaGuest/LocaGuestApplication.cs",
+      "destinationSha256": "006618d5d76c0959896e9f82cdd6ccdf7f3358a9da856ddef57d6e32a525dae2"
+    },
+    {
+      "source": "Itech.Common/src/LocaGuest.Security.Contracts/LocaGuestPermissionCatalog.cs",
+      "sourceSha256": "355faa4971ed2e9c31b2e5bd2ca4dfd118a03f83819fb53e3236a82f7d89c55f",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/LocaGuest/LocaGuestPermissionCatalog.cs",
+      "destinationSha256": "922c698ec54a9dca0fe0ec8bc19619ec41e70b0f290661e3390a4ab0edec0852"
+    },
+    {
+      "source": "Itech.Common/src/LocaGuest.Security.Contracts/LocaGuestPermissionCodes.cs",
+      "sourceSha256": "47da6149fd00e927121d2762f53a46bd57fcd58932bbe00e9f9c39e82a85c3e6",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/LocaGuest/LocaGuestPermissionCodes.cs",
+      "destinationSha256": "0c1d7a527de09bf3a6f40fb13a45dbb4ba8d1d3b78f27da125556f227ab3ddb4"
+    },
+    {
+      "source": "Itech.Common/src/LocaGuest.Security.Contracts/LocaGuestRoleCodes.cs",
+      "sourceSha256": "7aa0fa22d5dee0a9ea4a01738fa27be0120e11a15ce3d7cfeb887c026e25e615",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/LocaGuest/LocaGuestRoleCodes.cs",
+      "destinationSha256": "d48a5e3ced543b398388dd268d92beac69e590d0f64e0126304e8df88215e3f1"
+    },
+    {
+      "source": "Itech.Common/src/LocaGuest.Security.Contracts/LocaGuestPermissionCodesV2.cs",
+      "sourceSha256": "56cb778eca9444f79a588cd94b692a818237913179c11fa1b8f6cbb704b16f9a",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/LocaGuest/LocaGuestPermissionCodesV2.cs",
+      "destinationSha256": "140eacfe94811f3fcda4ab799d4515a8be71699b467975cddc751f93540212d9"
+    },
+    {
+      "source": "Itech.Common/src/LocaGuest.Security.Contracts/LocaGuestRoleCodesV2.cs",
+      "sourceSha256": "b012ce94ad1c4878a846f8862dc64313fc3bada291ce7a5766575b7d12a96d2b",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/LocaGuest/LocaGuestRoleCodesV2.cs",
+      "destinationSha256": "9080dc825cff1134a1c00908d2e97bd9f90734db3e3c5f8527503b492a044d24"
+    },
+    {
+      "source": "Itech.Common/src/LocaGuest.Security.Contracts/LocaGuestPermissionHierarchyV2.cs",
+      "sourceSha256": "4fe2f29c3de90b82b0d172ee1153182a62179658263949d1a8021593518a97b8",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/LocaGuest/LocaGuestPermissionHierarchyV2.cs",
+      "destinationSha256": "d8a123f883514034dca0f0f141071bee18913ffd21d80c52160bf8e789acd73c"
+    },
+    {
+      "source": "Itech.Common/src/LocaGuest.Security.Contracts/LocaGuestRolePermissionDefaultsV2.cs",
+      "sourceSha256": "60502b717a4d654b568f93e882a93f34aa66289344aff0a26eb61fdf18f35e31",
+      "destination": "AuthGate/src/AuthGate.Auth.Application/Compatibility/LegacyAuthorization/Snapshots/LocaGuest/LocaGuestRolePermissionDefaultsV2.cs",
+      "destinationSha256": "e49b06aa48f062af01ba3cf4062662aab0a5a0061502450b16a5ef5f81b4de08"
+    }
+  ]
+}

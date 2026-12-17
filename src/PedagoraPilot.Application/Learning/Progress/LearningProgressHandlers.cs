@@ -242,7 +242,7 @@ public sealed class EvaluateCompetencyCommandHandler(IEnrollmentRepository enrol
             await records.AddAsync(record, ct);
         }
 
-        record.Evaluate(level, r.Score, r.Comment, r.EvaluatorAuthGateUserId, r.EvaluatorDisplayName, r.EvaluatedAtUtc ?? DateTimeOffset.UtcNow);
+        record.Evaluate(level, r.Score, r.Comment, current.UserId, current.DisplayName, DateTimeOffset.UtcNow);
         auditCapture?.Record(r, auditBefore, AuditChangeCapture.Competency(record), null);
         return LearningProgressDtoFactory.Competency(record, definition, mapper);
     }

@@ -29,6 +29,8 @@ public sealed class TrainingSessionsController(IMediator mediator, ICurrentUser 
     public Task<TrainingSessionDto> Update(Guid id, UpdateTrainingSessionRequest request, CancellationToken ct) => mediator.Send(new UpdateTrainingSessionCommand(new TrainingSessionId(id), request.Type, request.Modality, request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, request.TrainerAuthGateUserId, request.TrainerDisplayName, request.Location, request.Objective, request.Supports, request.Comments, request.AudienceMode, request.ParticipantEnrollmentIds, request.WorkedCompetencyIds), ct);
     [HttpPost("{id:guid}/cancel"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
     public Task<TrainingSessionDto> Cancel(Guid id, CancellationToken ct) => mediator.Send(new CancelTrainingSessionCommand(new TrainingSessionId(id)), ct);
+    [HttpPost("{id:guid}/start"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
+    public Task<TrainingSessionDto> Start(Guid id, CancellationToken ct) => mediator.Send(new StartTrainingSessionCommand(new TrainingSessionId(id)), ct);
     [HttpPost("{id:guid}/complete"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
     public Task<TrainingSessionDto> Complete(Guid id, CancellationToken ct) => mediator.Send(new CompleteTrainingSessionCommand(new TrainingSessionId(id)), ct);
     [HttpGet("{id:guid}/attendance")]

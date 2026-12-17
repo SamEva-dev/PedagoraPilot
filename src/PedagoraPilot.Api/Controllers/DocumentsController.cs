@@ -39,6 +39,17 @@ public sealed class DocumentsController(IMediator mediator) : ControllerBase
         return Created($"/api/v1/documents/{result.Id}", result);
     }
 
+    // A student can deposit only an outstanding agreement for their own active enrollment.
+    // The command derives the target, category and visibility from the authorized period.
+    [HttpPost("stage-agreements/{periodId:guid}"), Consumes("multipart/form-data"), RequestSizeLimit(52_428_800)]
+    public async Task<ActionResult<DocumentDto>> UploadAgreement(Guid periodId, [FromForm] ReplaceDocumentVersionForm form, CancellationToken ct)
+    {
+        await using var stream = form.File.OpenReadStream();
+        var result = await mediator.Send(new UploadDocumentCommand(form.File.FileName, null, "internship", "student",
+            "enrollment", null, null, null, null, "Utilisateur", form.File.FileName, form.File.ContentType, form.File.Length, stream, periodId), ct);
+        return Created($"/api/v1/documents/{result.Id}", result);
+    }
+
     [HttpPost("{id:guid}/versions")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(52_428_800)]

@@ -265,6 +265,22 @@ public sealed class CancelTrainingSessionCommandHandler(ITrainingSessionReposito
     }
 }
 
+public sealed class StartTrainingSessionCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, ICurrentUser currentUser, IObjectMapper mapper, IEnrollmentRepository enrollments, ICohortTrainerAssignmentRepository trainerAssignments, IOrganizationMemberRepository memberRoles, IOrganizationRepository organizations) : IRequestHandler<StartTrainingSessionCommand, TrainingSessionDto>
+{
+    public async Task<TrainingSessionDto> Handle(StartTrainingSessionCommand request, CancellationToken ct)
+    {
+        var entity = await sessions.GetByIdAsync(request.Id, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SessionNotFound);
+        CreateTrainingSessionCommandHandler.EnsureOrganizationScope(entity.OrganizationId, currentUser);
+        await TrainingSessionContextualAccess.EnsureAsync(entity, cohorts, offerings, currentUser, manage: true, ct);
+        CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(entity, currentUser);
+        await CreateTrainingSessionCommandHandler.EnsureTrainerAssignmentAsync(currentUser, memberRoles, trainerAssignments, organizations, entity.OrganizationId, entity.CohortId, ct);
+        if (entity.Status == TrainingSessionStatus.Planned) entity.Start();
+        else if (entity.Status != TrainingSessionStatus.InProgress) throw new ConflictApplicationException("SESSION_CANNOT_START");
+        var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(entity.CohortId, ct);
+        return TrainingDeliveryMapper.ToDto(entity, expected, 0, mapper);
+    }
+}
+
 public sealed class CompleteTrainingSessionCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, ICurrentUser currentUser, IObjectMapper mapper, IEnrollmentRepository enrollments, ICohortTrainerAssignmentRepository trainerAssignments, IOrganizationMemberRepository memberRoles, IOrganizationRepository organizations) : IRequestHandler<CompleteTrainingSessionCommand, TrainingSessionDto>
 {
     public async Task<TrainingSessionDto> Handle(CompleteTrainingSessionCommand request, CancellationToken ct)

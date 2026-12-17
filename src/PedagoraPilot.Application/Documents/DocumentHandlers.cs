@@ -10,6 +10,9 @@ using PedagoraPilot.Application.Mapping;
 using PedagoraPilot.Contracts.Documents;
 using PedagoraPilot.Domain.Documents;
 using PedagoraPilot.Domain.Identifiers;
+using PedagoraPilot.Domain.Workplace;
+using PedagoraPilot.Domain.Training;
+using PedagoraPilot.Security.Contracts;
 
 namespace PedagoraPilot.Application.Documents;
 internal static class DocumentApplication
@@ -158,12 +161,51 @@ public sealed class GetDocumentQueryHandler(IDocumentRepository documents, Docum
 public sealed class UploadDocumentCommandHandler(IDocumentRepository documents, IObjectStorage storage, IFileSecurityScanner securityScanner, IDocumentStoragePolicy policy, IObjectMapper mapper, ICurrentUser current, ITransactionCompensation compensation, DocumentContextualAccess contextualAccess,
     ITrainingSiteRepository sites, ICohortRepository cohorts, IEnrollmentRepository enrollments,
     IWorkplacePeriodRepository periods, ICertificationCandidateRepository candidates,
-    IProgramOfferingRepository offerings) : IRequestHandler<UploadDocumentCommand, DocumentDto>
+    IProgramOfferingRepository offerings, ILearnerProfileRepository? learnerProfiles = null) : IRequestHandler<UploadDocumentCommand, DocumentDto>
 {
     public async Task<DocumentDto> Handle(UploadDocumentCommand request, CancellationToken ct)
     {
         if (!current.OrganizationId.HasValue)
             throw new ForbiddenApplicationException(ErrorKeys.DocumentOrganizationRequired);
+        WorkplacePeriod? agreementPeriod = null;
+        WorkplaceDocumentChecklistItem? agreementItem = null;
+        if (request.StageAgreementPeriodId is Guid stageId)
+        {
+            var id = new WorkplacePeriodId(stageId);
+            await periods.LockAgreementAsync(current.OrganizationId.Value, id, ct);
+            agreementPeriod = await periods.Query(true).Include(x => x.Documents)
+                .SingleOrDefaultAsync(x => x.Id == id && x.OrganizationId == current.OrganizationId.Value, ct);
+            if (agreementPeriod is null || agreementPeriod.Status is WorkplacePeriodStatus.Cancelled or WorkplacePeriodStatus.Archived or WorkplacePeriodStatus.Deleted)
+                throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
+            var enrollment = await enrollments.GetByIdAsync(agreementPeriod.EnrollmentId, false, ct);
+            var cohort = await cohorts.GetByIdAsync(agreementPeriod.CohortId, false, ct);
+            if (enrollment is null || cohort is null || enrollment.OrganizationId != current.OrganizationId.Value ||
+                cohort.OrganizationId != current.OrganizationId.Value || enrollment.CohortId != cohort.Id)
+                throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
+            var offering = await offerings.GetByIdAsync(cohort.ProgramOfferingId, false, ct)
+                ?? throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
+            if (DocumentApplication.IsStudent(current))
+            {
+                if (learnerProfiles is null || !current.UserId.HasValue || enrollment.Status != EnrollmentStatus.Active ||
+                    !current.HasPermission(PedagoraPilotPermissionCodes.Internships.View) ||
+                    !current.HasPermission(PedagoraPilotPermissionCodes.Documents.View) ||
+                    !await learnerProfiles.Query(false).AnyAsync(x => x.Id == enrollment.LearnerProfileId && x.AuthGateUserId == current.UserId.Value, ct))
+                    throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
+            }
+            else
+            {
+                if (!current.HasPermission(PedagoraPilotPermissionCodes.Documents.Manage) ||
+                    !current.HasPermission(PedagoraPilotPermissionCodes.Internships.Manage))
+                    throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
+                await contextualAccess.EnsureCanManageTargetAsync(cohort.SiteId, offering.ProgramId, cohort.Id.Value, ct);
+            }
+            agreementItem = agreementPeriod.Documents.SingleOrDefault(x => x.Code == "AGREEMENT");
+            if (agreementItem is null || agreementItem.DocumentId.HasValue || agreementItem.Status != WorkplaceDocumentStatus.Missing)
+                throw new ConflictApplicationException("STAGE_AGREEMENT_NOT_MISSING");
+            request = request with { OwnerType = "enrollment", OwnerId = enrollment.Id.Value, Category = "internship",
+                Visibility = "student", CohortId = cohort.Id.Value, SiteId = cohort.SiteId, ProgramId = offering.ProgramId,
+                Title = request.FileName, AuthorDisplayName = current.DisplayName ?? current.UserId?.ToString() ?? "Utilisateur" };
+        }
         if (!DocumentApplication.TryCategory(request.Category, out var category))
             throw new ValidationApplicationException(ErrorKeys.DocumentCategoryInvalid);
         if (!DocumentApplication.TryVisibility(request.Visibility, out var visibility))
@@ -173,7 +215,8 @@ public sealed class UploadDocumentCommandHandler(IDocumentRepository documents, 
         if (ownerType != DocumentOwnerType.None && !request.OwnerId.HasValue)
             throw new ValidationApplicationException(ErrorKeys.DocumentOwnerRequired);
         var organizationId = current.OrganizationId.Value;
-        await contextualAccess.EnsureCanManageTargetAsync(request.SiteId, request.ProgramId, request.CohortId, ct);
+        if (agreementPeriod is null || !DocumentApplication.IsStudent(current))
+            await contextualAccess.EnsureCanManageTargetAsync(request.SiteId, request.ProgramId, request.CohortId, ct);
         if (request.SiteId.HasValue && !await sites.Query(false).AnyAsync(x => x.Id == request.SiteId.Value && x.OrganizationId == organizationId, ct))
             throw new ForbiddenApplicationException(ErrorKeys.DocumentForbidden);
         if (request.CohortId.HasValue)
@@ -216,6 +259,8 @@ public sealed class UploadDocumentCommandHandler(IDocumentRepository documents, 
             compensation.Register(cleanupCt => storage.DeleteAsync(storageKey, cleanupCt));
             document.AddVersion(request.FileName, request.ContentType, buffered.SizeBytes, buffered.Sha256, storageKey, true, DocumentSecurityStatus.Clean, current.UserId?.ToString() ?? "authgate", request.AuthorDisplayName);
             await documents.AddAsync(document, ct);
+            if (agreementPeriod is not null && agreementItem is not null)
+                agreementPeriod.SetDocument(agreementItem.Id, WorkplaceDocumentStatus.Available, document.Id.Value);
             return DocumentApplication.ToDto(document, mapper);
         }
         finally

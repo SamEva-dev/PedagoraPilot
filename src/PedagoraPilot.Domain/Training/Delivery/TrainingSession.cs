@@ -1,3 +1,5 @@
+using System.Text.Json;
+using PedagoraPilot.Domain.Learning;
 using PedagoraPilot.Domain.Common;
 using PedagoraPilot.Domain.Identifiers;
 using PedagoraPilot.Domain.Training.Delivery.Events;
@@ -60,6 +62,75 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
     public TrainingSessionStatus Status { get; private set; }
     public SessionAudienceMode AudienceMode { get; private set; }
     public IReadOnlyCollection<TrainingSessionParticipant> Participants => _participants.AsReadOnly();
+    public string PerformancesJson { get; private set; } = "[]";
+    public IReadOnlyCollection<SessionPerformance> ReadPerformances() =>
+        JsonSerializer.Deserialize<SessionPerformance[]>(PerformancesJson) ?? [];
+
+    public void BeginPerformance(Guid id, Guid? enrollmentId, string performerName, string kind,
+        string theme, Guid? topicId, string? topicTitle, PerformanceCompetency[] competencies,
+        Guid actorId, string actorName, DateTimeOffset now)
+    {
+        if (Status != TrainingSessionStatus.InProgress)
+            throw new DomainException("PERFORMANCE_SESSION_NOT_RUNNING");
+        var rows = ReadPerformances();
+        if (rows.Any(x => x.Id == id)) return;
+        if (rows.Any(x => x.EndedAtUtc is null))
+            throw new DomainException("PERFORMANCE_ALREADY_RUNNING");
+        if (id == Guid.Empty || actorId == Guid.Empty || enrollmentId == Guid.Empty || rows.Count >= 500)
+            throw new DomainException("PERFORMANCE_INVALID");
+        if (Type == TrainingSessionType.Driving ? kind != "driving" : kind is not ("lecture" or "presentation" or "practice"))
+            throw new DomainException("PERFORMANCE_KIND_INVALID");
+        if ((kind == "lecture") != !enrollmentId.HasValue)
+            throw new DomainException("PERFORMANCE_LEARNER_REQUIRED");
+        if (enrollmentId.HasValue && (competencies.Length == 0 ||
+            (AudienceMode == SessionAudienceMode.SelectedEnrollments && !Participants.Any(p => p.EnrollmentId.Value == enrollmentId.Value))))
+            throw new DomainException("PERFORMANCE_LEARNER_REQUIRED");
+        if (competencies.Length > 30 || competencies.Select(x => x.Id).Distinct().Count() != competencies.Length)
+            throw new DomainException("PERFORMANCE_INVALID");
+        SavePerformances(rows.Append(new SessionPerformance(id, enrollmentId, performerName, kind,
+            NormalizeRequired(theme, "PERFORMANCE_THEME_REQUIRED", 300), topicId, topicTitle, competencies,
+            actorId, actorName, now.ToUniversalTime(), null, null, null, [])).ToArray());
+    }
+
+    public void EndPerformance(Guid id, Guid actorId, DateTimeOffset now, string? observation)
+    {
+        var rows = ReadPerformances().ToArray();
+        var index = Array.FindIndex(rows, x => x.Id == id);
+        if (index < 0) throw new DomainException("PERFORMANCE_NOT_FOUND");
+        var row = rows[index];
+        if (row.EndedAtUtc.HasValue) return;
+        if (Status != TrainingSessionStatus.InProgress || now < row.StartedAtUtc || actorId == Guid.Empty)
+            throw new DomainException("PERFORMANCE_INVALID");
+        rows[index] = row with { EndedAtUtc = now.ToUniversalTime(), EndedBy = actorId,
+            Observation = NormalizeOptional(observation, 2000) };
+        SavePerformances(rows);
+    }
+
+    public void AppendPerformanceAssessment(Guid id, PerformanceAssessment assessment)
+    {
+        var rows = ReadPerformances().ToArray();
+        var index = Array.FindIndex(rows, x => x.Id == id);
+        if (index < 0) throw new DomainException("PERFORMANCE_NOT_FOUND");
+        var row = rows[index];
+        if (row.Assessments.Any(x => x.Id == assessment.Id)) return;
+        if (Status == TrainingSessionStatus.Cancelled || !row.EndedAtUtc.HasValue ||
+            !row.EnrollmentId.HasValue || !row.Competencies.Any(x => x.Id == assessment.CompetencyId) ||
+            !Enum.IsDefined(assessment.Level) || assessment.Level == CompetencyLevel.NotAssessed ||
+            assessment.Id == Guid.Empty || assessment.EvaluatorId == Guid.Empty || row.Assessments.Length >= 100)
+            throw new DomainException("PERFORMANCE_ASSESSMENT_INVALID");
+        rows[index] = row with { Assessments = row.Assessments.Append(assessment with {
+            Comment = NormalizeOptional(assessment.Comment, 2000)
+        }).ToArray() };
+        SavePerformances(rows);
+    }
+
+    private void SavePerformances(SessionPerformance[] rows)
+    {
+        PerformancesJson = JsonSerializer.Serialize(rows);
+        UpdatedAtUtc = DateTime.UtcNow;
+        RaiseDomainEvent(new TrainingSessionUpdatedDomainEvent(Id, OrganizationId, SiteId, CohortId));
+    }
+
     public Guid[] WorkedCompetencyIds { get; private set; } = Array.Empty<Guid>();
     // A session records which competencies were worked, never an individual assessment.
     public void SetWorkedCompetencies(IEnumerable<Guid> ids)
@@ -86,6 +157,8 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
     {
         if (Status is TrainingSessionStatus.Completed or TrainingSessionStatus.Cancelled)
             throw new DomainException("SESSION_LOCKED");
+        if (ReadPerformances().Count != 0)
+            throw new DomainException("PERFORMANCE_SESSION_STRUCTURE_LOCKED");
         ValidatePeriod(startsAtUtc, endsAtUtc);
         Type = type;
         Modality = modality;
@@ -118,6 +191,8 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
     {
         if (Status is TrainingSessionStatus.Cancelled or TrainingSessionStatus.Completed)
             throw new DomainException("SESSION_CANNOT_COMPLETE");
+        if (ReadPerformances().Any(x => x.EndedAtUtc is null))
+            throw new DomainException("PERFORMANCE_ALREADY_RUNNING");
         Status = TrainingSessionStatus.Completed;
         UpdatedAtUtc = DateTime.UtcNow;
         RaiseDomainEvent(new TrainingSessionUpdatedDomainEvent(Id, OrganizationId, SiteId, CohortId));
@@ -129,6 +204,8 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
             throw new DomainException("SESSION_COMPLETED_LOCKED");
         if (Status == TrainingSessionStatus.Cancelled)
             return;
+        if (ReadPerformances().Any(x => x.EndedAtUtc is null))
+            throw new DomainException("PERFORMANCE_ALREADY_RUNNING");
         Status = TrainingSessionStatus.Cancelled;
         UpdatedAtUtc = DateTime.UtcNow;
         RaiseDomainEvent(new TrainingSessionCancelledDomainEvent(Id, OrganizationId, SiteId, CohortId));

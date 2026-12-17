@@ -175,7 +175,14 @@
     "UpdateWorkplaceDocumentCommand": "Document de stage modifié",
     "UpdateWorkplaceHoursCommand": "Heures de stage modifiées",
     "UpdateWorkplacePeriodCommand": "Période de stage modifiée",
-    "other": "Autre activité"
+    "other": "Autre activité",
+    "UpdateCertificationSchemeCommand": "Modification du schéma de certification",
+    "DuplicateCertificationSchemeCommand": "Duplication du schéma de certification",
+    "DeleteCertificationSchemeCommand": "Suppression du schéma de certification",
+    "ArchiveCertificationSchemeCommand": "Archivage du schéma de certification",
+    "BeginSessionPerformanceCommand": "Démarrage d’une prestation",
+    "EndSessionPerformanceCommand": "Fin d’une prestation",
+    "AssessSessionPerformanceCommand": "Évaluation d’une prestation"
   },
   "roles": {
     "organizationadministrator": "Administrateur d’organisation",
