@@ -39,10 +39,13 @@ public sealed class OidcRegistrationAuthority(IConfiguration configuration, IHtt
         catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException) { throw Unavailable(); }
     }
 
-    public async Task<Guid> EnrollAsync(string token, string name, CancellationToken ct)
+    public Task<JsonDocument> AdditionalStateAsync(string token, CancellationToken ct) =>
+        SendAsync("api/oidc/registration/context", token, null, ct);
+
+    public async Task<Guid> EnrollAsync(string token, string name, CancellationToken ct, Guid? additionalRequestId = null)
     {
         using var json = await SendAsync("api/oidc/registration/organization-enroll", token,
-            new { organizationName = name, phone = (string?)null }, ct);
+            additionalRequestId.HasValue ? new { organizationName = name, phone = (string?)null, additionalRequestId } : (object)new { organizationName = name, phone = (string?)null }, ct);
         var root = json.RootElement;
         if (!root.TryGetProperty("operationId", out var id) || !id.TryGetGuid(out var operationId) || operationId == Guid.Empty ||
             !root.TryGetProperty("status", out var status) || status.GetString() != "pending_provisioning") throw Unavailable();

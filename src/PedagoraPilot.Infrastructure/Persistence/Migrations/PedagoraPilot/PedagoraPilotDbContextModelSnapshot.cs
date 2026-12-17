@@ -2516,8 +2516,7 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
 
                     b.HasKey("Id");
 
-                    b.HasIndex("OwnerUserId")
-                        .IsUnique();
+                    b.HasIndex("OwnerUserId");
 
                     b.ToTable("organizations", "organization");
                 });
@@ -3057,6 +3056,12 @@ namespace PedagoraPilot.Infrastructure.Persistence.Migrations.PedagoraPilot
 
                     b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid[]>("WorkedCompetencyIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid[]")
+                        .HasDefaultValueSql("'{}'::uuid[]");
 
                     b.Property<long>("Version")
                         .IsConcurrencyToken()

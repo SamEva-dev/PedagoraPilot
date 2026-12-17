@@ -102,6 +102,29 @@ public sealed class ProvisionOrganizationBusinessIdempotencyTests
         org.ManagerName.Should().Be(new string('A', 159));
     }
 
+    [Fact]
+    public async Task Additional_organizations_use_distinct_operation_ids_and_replay_without_new_grants()
+    {
+        var owner = Guid.NewGuid();
+        var original = Organization.Provision(owner, "PP-FIRST", "First", "FR", "owner@example.com", null);
+        var repository = new FakeOrganizationRepository(original);
+        var members = new FakeMemberRepository();
+        var handler = new ProvisionOrganizationCommandHandler(repository, new FakeMapper(), members);
+        var operation = Guid.NewGuid();
+        var command = new ProvisionOrganizationCommand(owner, "Second", "FR", "Owner", "Example",
+            "owner@example.com", null, InitializeOwnerProjection: true, AdditionalProvisioningOperationId: operation);
+        var second = await handler.Handle(command, CancellationToken.None);
+        (await handler.Handle(command, CancellationToken.None)).OrganizationId.Should().Be(second.OrganizationId);
+        second.OrganizationId.Should().Be(operation).And.NotBe(original.Id);
+        repository.AddCalls.Should().Be(1);
+        members.AddCalls.Should().Be(1);
+        var third = await handler.Handle(command with { LegalName = "Third", AdditionalProvisioningOperationId = Guid.NewGuid() }, CancellationToken.None);
+        third.OrganizationId.Should().NotBe(second.OrganizationId);
+        repository.AddCalls.Should().Be(2);
+        members.AddCalls.Should().Be(2);
+        original.LegalName.Should().Be("First");
+    }
+
     private sealed class FakeMemberRepository : IOrganizationMemberRepository
     {
         public int AddCalls { get; private set; }
@@ -160,7 +183,7 @@ public sealed class ProvisionOrganizationBusinessIdempotencyTests
             Guid id,
             bool isTracking = false,
             CancellationToken cancellationToken = default)
-            => Task.FromResult<Organization?>(existing?.Id == id ? existing : null);
+            => Task.FromResult<Organization?>(existing?.Id == id ? existing : Created?.Id == id ? Created : null);
 
         public void Update(Organization entity)
         {

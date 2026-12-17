@@ -21,12 +21,12 @@ public sealed class TrainingSessionsController(IMediator mediator, ICurrentUser 
     [HttpPost, HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
     public async Task<ActionResult<TrainingSessionDto>> Create(CreateTrainingSessionRequest request, CancellationToken ct)
     {
-        var result = await mediator.Send(new CreateTrainingSessionCommand(new CohortId(request.CohortId), request.Type, request.Modality, request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, request.TrainerAuthGateUserId, request.TrainerDisplayName, request.Location, request.Objective, request.Supports, request.Comments, request.AudienceMode, request.ParticipantEnrollmentIds, request.ExternalKey), ct);
+        var result = await mediator.Send(new CreateTrainingSessionCommand(new CohortId(request.CohortId), request.Type, request.Modality, request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, request.TrainerAuthGateUserId, request.TrainerDisplayName, request.Location, request.Objective, request.Supports, request.Comments, request.AudienceMode, request.ParticipantEnrollmentIds, request.ExternalKey, request.WorkedCompetencyIds), ct);
         return Created($"/api/v1/training-sessions/{result.Id}", result);
     }
 
     [HttpPut("{id:guid}"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
-    public Task<TrainingSessionDto> Update(Guid id, UpdateTrainingSessionRequest request, CancellationToken ct) => mediator.Send(new UpdateTrainingSessionCommand(new TrainingSessionId(id), request.Type, request.Modality, request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, request.TrainerAuthGateUserId, request.TrainerDisplayName, request.Location, request.Objective, request.Supports, request.Comments, request.AudienceMode, request.ParticipantEnrollmentIds), ct);
+    public Task<TrainingSessionDto> Update(Guid id, UpdateTrainingSessionRequest request, CancellationToken ct) => mediator.Send(new UpdateTrainingSessionCommand(new TrainingSessionId(id), request.Type, request.Modality, request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, request.TrainerAuthGateUserId, request.TrainerDisplayName, request.Location, request.Objective, request.Supports, request.Comments, request.AudienceMode, request.ParticipantEnrollmentIds, request.WorkedCompetencyIds), ct);
     [HttpPost("{id:guid}/cancel"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
     public Task<TrainingSessionDto> Cancel(Guid id, CancellationToken ct) => mediator.Send(new CancelTrainingSessionCommand(new TrainingSessionId(id)), ct);
     [HttpPost("{id:guid}/complete"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]

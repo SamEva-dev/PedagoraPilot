@@ -12,7 +12,7 @@ public sealed class OrganizationConfiguration : IEntityTypeConfiguration<Organiz
         builder.Ignore(x => x.DomainEvents);
         builder.Ignore(x => x.IsLoginAllowed);
         builder.Property(x => x.OwnerUserId).IsRequired();
-        builder.HasIndex(x => x.OwnerUserId).IsUnique();
+        builder.HasIndex(x => x.OwnerUserId);
         builder.OwnsOne(x => x.Code, code =>
         {
             code.Property(x => x.Value).HasColumnName("code").HasMaxLength(32).IsRequired();

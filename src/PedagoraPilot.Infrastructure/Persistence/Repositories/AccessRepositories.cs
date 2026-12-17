@@ -104,6 +104,12 @@ public sealed class OrganizationMemberRepository(PedagoraPilotDbContext db) : IO
         if (await db.StudentProfiles.AsNoTracking().AnyAsync(x => x.MemberId == member.Id && x.IsActive, cancellationToken)) roles.Add("PedagoraPilot.Student");
         if (await db.JuryProfiles.AsNoTracking().AnyAsync(x => x.MemberId == member.Id && x.IsActive, cancellationToken)) roles.Add("PedagoraPilot.Jury");
         if (await db.ReadOnlyProfiles.AsNoTracking().AnyAsync(x => x.MemberId == member.Id && x.IsActive, cancellationToken)) roles.Add("PedagoraPilot.ReadOnly");
+        // The dedicated tutor role is represented by its active, tenant-bound assignments,
+        // not an administrative profile. Revoked or pending links must grant nothing.
+        if (roles.Count == 0 && await db.WorkplaceTutorAssignments.AsNoTracking().AnyAsync(x =>
+            x.OrganizationId == organizationId && x.AuthGateUserId == authGateUserId &&
+            x.Status == PedagoraPilot.Domain.Workplace.WorkplaceTutorAssignmentStatus.Active, cancellationToken))
+            roles.Add("PedagoraPilot.InternshipTutor");
         return roles;
     }
 

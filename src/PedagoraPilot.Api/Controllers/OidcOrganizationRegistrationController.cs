@@ -26,7 +26,50 @@ public sealed class OidcOrganizationRegistrationController(
         configuration.GetValue<bool>("OidcApi:BusinessEnforcementEnabled") &&
         configuration.GetValue<bool>("OidcApi:SelfRegistrationEnabled");
 
+    private bool AdditionalEnabled => configuration.GetValue<bool>("OidcApi:Enabled") &&
+        configuration.GetValue<bool>("OidcApi:BusinessEnforcementEnabled") &&
+        (configuration.GetValue<bool?>("OidcApi:AdditionalOrganizationEnabled") ?? true);
+
     private bool AsyncEnrollment => configuration.GetValue<bool>("OidcApi:EnableAsyncOrganizationEnrollment");
+
+    public sealed record AdditionalBody([Required, StringLength(200, MinimumLength = 1)] string OrganizationName, Guid RequestId);
+
+    [HttpGet("additional")]
+    public async Task<IActionResult> AdditionalState(CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (!AdditionalEnabled) return NotFound();
+        if (!TryIdentity(out _, out var token)) return Unauthorized();
+        try
+        {
+            using var remote = await authority.AdditionalStateAsync(token, ct);
+            var value = remote.RootElement;
+            string? Get(string name) => value.TryGetProperty(name, out var item) && item.ValueKind == System.Text.Json.JsonValueKind.String ? item.GetString() : null;
+            return Ok(new {
+                enabled = value.TryGetProperty("additionalOrganizationEnabled", out var enabled) && enabled.ValueKind == System.Text.Json.JsonValueKind.True,
+                operationId = Get("additionalOperationId"), status = Get("additionalState"), organizationId = Get("additionalOrganizationId")
+            });
+        }
+        catch (OidcRegistrationAuthorityException e) { return AuthorityFailure(e.Status, e.Code); }
+    }
+
+    [HttpPost("additional")]
+    [RequestSizeLimit(4096)]
+    public async Task<IActionResult> CreateAdditional([FromBody] AdditionalBody request, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (!AdditionalEnabled) return NotFound();
+        if (!TryIdentity(out _, out var token)) return Unauthorized();
+        var name = request.OrganizationName?.Trim();
+        if (request.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(name) || name.Length > 200 || name.Any(char.IsControl))
+            return BadRequest(new { code = "ORGANIZATION_NAME_INVALID" });
+        try
+        {
+            var operationId = await authority.EnrollAsync(token, name, ct, request.RequestId);
+            return Accepted(new { operationId, status = "pending_provisioning" });
+        }
+        catch (OidcRegistrationAuthorityException e) { return AuthorityFailure(e.Status, e.Code); }
+    }
 
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken ct)

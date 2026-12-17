@@ -28,6 +28,7 @@ public sealed class TrainingSessionConfiguration : IEntityTypeConfiguration<Trai
         b.Property(x => x.Objective).HasMaxLength(2000);
         b.Property(x => x.Supports).HasMaxLength(2000);
         b.Property(x => x.Comments).HasMaxLength(4000);
+        b.Property(x => x.WorkedCompetencyIds).HasColumnType("uuid[]").HasDefaultValueSql("'{}'::uuid[]").IsRequired();
         b.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         b.Property(x => x.AudienceMode).HasConversion<string>().HasMaxLength(32).IsRequired();
         b.Property(x => x.ExternalKey).HasMaxLength(100);

@@ -19,7 +19,10 @@ public sealed class ProvisioningController : ControllerBase
     [ProducesResponseType(typeof(ProvisionOrganizationResponse), StatusCodes.Status200OK)]
     public async Task<ActionResult<ProvisionOrganizationResponse>> Provision([FromBody] ProvisionOrganizationRequest request, CancellationToken cancellationToken)
     {
-        var response = await _mediator.Send(new ProvisionOrganizationCommand(request.ExternalUserId, request.LegalName, request.CountryCode, request.Owner.FirstName, request.Owner.LastName, request.Owner.Email, request.Owner.Phone, InitializeOwnerProjection: true), cancellationToken);
+        if (request.AdditionalProvisioningOperationId is Guid operationId &&
+            (operationId == Guid.Empty || !Guid.TryParse(Request.Headers["Idempotency-Key"].ToString(), out var key) || key != operationId))
+            return BadRequest(new { code = "PROVISIONING_OPERATION_KEY_MISMATCH" });
+        var response = await _mediator.Send(new ProvisionOrganizationCommand(request.ExternalUserId, request.LegalName, request.CountryCode, request.Owner.FirstName, request.Owner.LastName, request.Owner.Email, request.Owner.Phone, InitializeOwnerProjection: true, AdditionalProvisioningOperationId: request.AdditionalProvisioningOperationId), cancellationToken);
         return Ok(response);
     }
 

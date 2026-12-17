@@ -47,9 +47,10 @@ internal static class WorkplaceTutorAuthorization
         var roleCodes = await members.GetRoleCodesAsync(organizationId, userId, ct);
         var permission = evaluate ? PedagoraPilotPermissionCodes.Internships.TutorEvaluateAssigned : PedagoraPilotPermissionCodes.Internships.TutorViewAssigned;
         var dedicated = current.Roles.Contains(PedagoraPilotRoleCodes.InternshipTutor)
-            && current.HasPermission(permission) && roleCodes.Count == 0;
-        // Dedicated external tutors have no local role profile. If a local role now
-        // exists, an old tutor token must not override that role's restrictions.
+            && current.HasPermission(permission) && roleCodes.Count == 1
+            && roleCodes.Contains(PedagoraPilotRoleCodes.InternshipTutor, StringComparer.OrdinalIgnoreCase);
+        // The dedicated tutor role is projected from active assignments.
+        // Staff keep their original role; the period handlers still require a matching assignment.
         var staff = roleCodes.Any(r => current.Roles.Contains(r) && r is
             (PedagoraPilotRoleCodes.Trainer or PedagoraPilotRoleCodes.PedagogicalManager or
             PedagoraPilotRoleCodes.OrganizationAdministrator or PedagoraPilotRoleCodes.OrganizationDirection or

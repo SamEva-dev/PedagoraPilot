@@ -22,10 +22,16 @@ public sealed class ProvisionOrganizationCommandHandler : IRequestHandler<Provis
     public async Task<ProvisionOrganizationResponse> Handle(ProvisionOrganizationCommand request, CancellationToken cancellationToken)
     {
         // Business idempotence in addition to HTTP Idempotency-Key protection.
-        var existing = await _organizations.GetByOwnerUserIdAsync(request.ExternalUserId, isTracking: false, cancellationToken);
+        await _organizations.LockProvisioningAsync(request.ExternalUserId, cancellationToken);
+        var operation = request.AdditionalProvisioningOperationId;
+        if (operation.HasValue && (operation == Guid.Empty || !request.InitializeOwnerProjection))
+            throw new PedagoraPilot.Application.Common.Errors.ConflictApplicationException("REGISTRATION_STATE_CHANGED");
+        var existing = operation.HasValue
+            ? await _organizations.GetByIdAsync(operation.Value, false, cancellationToken)
+            : await _organizations.GetByOwnerUserIdAsync(request.ExternalUserId, isTracking: false, cancellationToken);
         if (existing is not null)
         {
-            if (request.RequireNew)
+            if (request.RequireNew || (operation.HasValue && (existing.OwnerUserId != request.ExternalUserId || existing.LegalName != request.LegalName.Trim())))
                 throw new PedagoraPilot.Application.Common.Errors.ConflictApplicationException("REGISTRATION_STATE_CHANGED");
             return _mapper.Map<Organization, ProvisionOrganizationResponse>(existing);
         }
@@ -36,8 +42,17 @@ public sealed class ProvisionOrganizationCommandHandler : IRequestHandler<Provis
             ? string.Join(" ", new[] { request.FirstName, request.LastName }
                 .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()))
             : request.VerifiedOwnerDisplayName.Trim();
+        // Product-local display fallback: email is a verified identifier, not a fictional name.
+        var firstName = request.FirstName;
+        var lastName = request.LastName;
+        if (operation.HasValue && string.IsNullOrWhiteSpace(firstName) && string.IsNullOrWhiteSpace(lastName))
+        {
+            var email = request.Email.Trim();
+            firstName = email[..Math.Min(email.Length, 100)];
+            managerName = firstName;
+        }
         var organization = Organization.Provision(request.ExternalUserId, code, request.LegalName,
-            request.CountryCode, request.Email, request.Phone, managerName);
+            request.CountryCode, request.Email, request.Phone, managerName, operation);
         await _organizations.AddAsync(organization, cancellationToken);
         // Only the trusted AuthGate provisioning entry point opts in. The direct
         // OIDC registration flow must still verify remote owner entitlement before
@@ -45,7 +60,7 @@ public sealed class ProvisionOrganizationCommandHandler : IRequestHandler<Provis
         if (request.InitializeOwnerProjection)
         {
             var owner = OrganizationMember.Create(organization.Id, request.ExternalUserId,
-                request.Email, request.FirstName, request.LastName);
+                request.Email, firstName, lastName);
             await _members.AddAsync(owner, cancellationToken);
             await _members.SyncRoleProfilesAsync(owner,
                 new[] { PedagoraPilotRoleCodes.OrganizationAdministrator }, true, cancellationToken);

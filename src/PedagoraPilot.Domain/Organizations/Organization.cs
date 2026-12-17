@@ -15,14 +15,14 @@ public sealed class Organization : AggregateRoot, IAuditableEntity
         OwnerUserId = ownerUserId;
         Code = code;
         LegalName = legalName;
-        ShortName = legalName;
+        ShortName = legalName.Length <= 120 ? legalName : legalName[..(char.IsHighSurrogate(legalName[119]) ? 119 : 120)];
         CountryCode = countryCode;
         OwnerEmail = ownerEmail;
         OwnerPhone = ownerPhone;
         ManagerName = NormalizeInitialManagerName(managerName);
         PrimaryColor = "#1456A0";
         SecondaryColor = "#F59E0B";
-        LogoLabel = legalName;
+        LogoLabel = ShortName;
         Language = "fr";
         Timezone = "Europe/Paris";
         DateFormat = "DD/MM/YYYY";
@@ -130,13 +130,13 @@ public sealed class Organization : AggregateRoot, IAuditableEntity
 
     public bool IsLoginAllowed => Status is OrganizationStatus.Draft or OrganizationStatus.Active or OrganizationStatus.Restricted;
 
-    public static Organization Provision(Guid ownerUserId, string code, string legalName, string? countryCode, string ownerEmail, string? ownerPhone, string? managerName = null)
+    public static Organization Provision(Guid ownerUserId, string code, string legalName, string? countryCode, string ownerEmail, string? ownerPhone, string? managerName = null, Guid? provisioningOperationId = null)
     {
         if (ownerUserId == Guid.Empty)
             throw new DomainException("ORGANIZATION_OWNER_REQUIRED");
         ArgumentException.ThrowIfNullOrWhiteSpace(legalName);
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerEmail);
-        return new Organization(Guid.NewGuid(), ownerUserId, OrganizationCode.Create(code), legalName.Trim(), NormalizeCountry(countryCode), ownerEmail.Trim().ToLowerInvariant(), string.IsNullOrWhiteSpace(ownerPhone) ? null : ownerPhone.Trim(), managerName);
+        return new Organization(provisioningOperationId ?? Guid.NewGuid(), ownerUserId, OrganizationCode.Create(code), legalName.Trim(), NormalizeCountry(countryCode), ownerEmail.Trim().ToLowerInvariant(), string.IsNullOrWhiteSpace(ownerPhone) ? null : ownerPhone.Trim(), managerName);
     }
 
     /// <summary>Finalizes ownership only after the application has reconciled IAM and membership roles.

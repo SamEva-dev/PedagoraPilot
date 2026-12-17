@@ -60,6 +60,15 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
     public TrainingSessionStatus Status { get; private set; }
     public SessionAudienceMode AudienceMode { get; private set; }
     public IReadOnlyCollection<TrainingSessionParticipant> Participants => _participants.AsReadOnly();
+    public Guid[] WorkedCompetencyIds { get; private set; } = Array.Empty<Guid>();
+    // A session records which competencies were worked, never an individual assessment.
+    public void SetWorkedCompetencies(IEnumerable<Guid> ids)
+    {
+        if (Status is TrainingSessionStatus.Completed or TrainingSessionStatus.Cancelled)
+            throw new DomainException("SESSION_LOCKED");
+        WorkedCompetencyIds = ids.Distinct().ToArray();
+        UpdatedAtUtc = DateTime.UtcNow;
+    }
     public string? ExternalKey { get; private set; }
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime UpdatedAtUtc { get; private set; }

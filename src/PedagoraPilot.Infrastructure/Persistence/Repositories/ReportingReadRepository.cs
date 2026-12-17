@@ -536,7 +536,18 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
         {
             competencyByDefinition.TryGetValue(root.Id, out var rootRecord);
             var children = definitions.Where(x => x.ParentId == root.Id).OrderBy(x => x.SortOrder).ToArray();
-            var criterionDtos = children.Select(child =>
+            var visited = new HashSet<CompetencyDefinitionId> { root.Id };
+            var descendants = new List<CompetencyDefinitionId>();
+            void Walk(CompetencyDefinitionId parent)
+            {
+                foreach (var child in definitions.Where(d => d.ParentId == parent).OrderBy(d => d.SortOrder))
+                    if (visited.Add(child.Id)) { descendants.Add(child.Id); Walk(child.Id); }
+            }
+            Walk(root.Id);
+            var evaluatedDefinitions = definitions.Where(d => descendants.Contains(d.Id) &&
+                (!definitions.Any(c => c.ParentId == d.Id) || competencyByDefinition.ContainsKey(d.Id))).ToList();
+            if (rootRecord is not null || children.Length == 0) evaluatedDefinitions.Insert(0, root);
+            var criterionDtos = evaluatedDefinitions.Select(child =>
             {
                 competencyByDefinition.TryGetValue(child.Id, out var record);
                 return new LearnerSkillCriterionDetailDto(
@@ -546,7 +557,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
                     NormalizeCompetencyLevel(record?.Level),
                     record is null ? 0m : CompetencyProgress(record.Level, record.Score));
             }).ToArray();
-            var progress = children.Length > 0
+            var progress = criterionDtos.Length > 0
                 ? Math.Round(criterionDtos.Average(x => x.Score), 2)
                 : rootRecord is null ? 0m : CompetencyProgress(rootRecord.Level, rootRecord.Score);
             return new LearnerSkillDetailDto(root.Id.Value, root.Code ?? string.Empty, root.Title ?? string.Empty, progress, criterionDtos);
@@ -613,6 +624,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
                 x.Company,
                 x.City,
                 x.TutorName,
+                x.AgreementReceived,
                 x.StartDate,
                 x.EndDate,
                 x.PlannedMinutes,
@@ -663,7 +675,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             activitiesByPeriod[x.Id].Select(a => new LearnerWorkplaceActivityDetailDto(a.Code ?? string.Empty, a.Title ?? string.Empty, NormalizeWorkplaceActivityStatus(a.Status))).ToArray(),
             evaluationsByPeriod[x.Id].OrderByDescending(e => e.EvaluatedAtUtc).Select(e => new LearnerWorkplaceEvaluationDetailDto(
                 e.Kind.ToString().ToLowerInvariant(), e.EvaluatorDisplayName ?? string.Empty, e.EvaluatedAtUtc,
-                e.Summary ?? string.Empty, e.Strengths ?? string.Empty, e.ImprovementAreas ?? string.Empty, e.Validated)).ToArray(), x.TrainerVisible)).ToArray();
+                e.Summary ?? string.Empty, e.Strengths ?? string.Empty, e.ImprovementAreas ?? string.Empty, e.Validated)).ToArray(), x.TrainerVisible, x.AgreementReceived)).ToArray();
 
         var documentRows = await db.Documents.AsNoTracking()
             .Where(x => x.OrganizationId == header.OrganizationId && x.Status == DocumentStatus.Active && x.OwnerType == DocumentOwnerType.Enrollment && x.OwnerId == header.EnrollmentId.Value)

@@ -19,7 +19,7 @@ internal static class TrainingDeliveryMapper
     public static TrainingSessionDto ToDto(TrainingSession entity, int expectedLearners, int presentLearners, IObjectMapper mapper)
     {
         var model = mapper.Map<TrainingSession, TrainingSessionReadModel>(entity);
-        return new TrainingSessionDto(model.Id.Value, model.OrganizationId, model.SiteId, model.CohortId.Value, ToWire(model.Type), ToWire(model.Modality), model.Title, model.StartsAtUtc, model.EndsAtUtc, model.TimeZoneId, model.TrainerAuthGateUserId, model.TrainerDisplayName, model.Location, model.Objective, model.Supports, model.Comments, model.Status.ToString().ToLowerInvariant(), ToWire(model.AudienceMode), entity.Participants.Select(x => x.EnrollmentId.Value).ToArray(), model.PlannedMinutes, expectedLearners, presentLearners, model.ExternalKey);
+        return new TrainingSessionDto(model.Id.Value, model.OrganizationId, model.SiteId, model.CohortId.Value, ToWire(model.Type), ToWire(model.Modality), model.Title, model.StartsAtUtc, model.EndsAtUtc, model.TimeZoneId, model.TrainerAuthGateUserId, model.TrainerDisplayName, model.Location, model.Objective, model.Supports, model.Comments, model.Status.ToString().ToLowerInvariant(), ToWire(model.AudienceMode), entity.Participants.Select(x => x.EnrollmentId.Value).ToArray(), model.PlannedMinutes, expectedLearners, presentLearners, model.ExternalKey, entity.WorkedCompetencyIds);
     }
 
     public static string ToWire(TrainingSessionType value) => value switch
@@ -79,7 +79,7 @@ internal static class TrainingDeliveryMapper
         _ => throw new ValidationApplicationException(ErrorKeys.AttendanceStatusInvalid)};
 }
 
-public sealed class CreateTrainingSessionCommandHandler(ICohortRepository cohorts, IProgramOfferingRepository offerings, IEnrollmentRepository enrollments, ITrainingSessionRepository sessions, IOrganizationMemberRepository members, ICohortTrainerAssignmentRepository trainerAssignments, IOrganizationRepository organizations, ICurrentUser currentUser, IObjectMapper mapper) : IRequestHandler<CreateTrainingSessionCommand, TrainingSessionDto>
+public sealed class CreateTrainingSessionCommandHandler(ICohortRepository cohorts, IProgramOfferingRepository offerings, IEnrollmentRepository enrollments, ITrainingSessionRepository sessions, IOrganizationMemberRepository members, ICohortTrainerAssignmentRepository trainerAssignments, IOrganizationRepository organizations, ICurrentUser currentUser, IObjectMapper mapper, ICompetencyDefinitionRepository? competencyDefinitions = null) : IRequestHandler<CreateTrainingSessionCommand, TrainingSessionDto>
 {
     public async Task<TrainingSessionDto> Handle(CreateTrainingSessionCommand request, CancellationToken ct)
     {
@@ -95,9 +95,22 @@ public sealed class CreateTrainingSessionCommandHandler(ICohortRepository cohort
         var trainer = await VerifiedTrainerAsync(currentUser, request.TrainerAuthGateUserId, request.TrainerDisplayName, members, cohort.OrganizationId, PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Sessions.AssignTrainer, ct);
         await TrainingSessionScheduleGuard.EnsureTrainerAvailableAsync(sessions, cohort.OrganizationId, trainer.Id, request.StartsAtUtc, request.EndsAtUtc, null, ct);
         var entity = TrainingSession.Create(cohort.OrganizationId, cohort.SiteId, cohort.Id, TrainingDeliveryMapper.ParseType(request.Type), TrainingDeliveryMapper.ParseModality(request.Modality), request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, trainer.Id, trainer.Name, request.Location, request.Objective, request.Supports, request.Comments, audienceMode, participantIds, request.ExternalKey);
+        await ValidateWorkedCompetenciesAsync(cohort.ReferentialVersionId, request.WorkedCompetencyIds, competencyDefinitions, ct);
+        if (request.WorkedCompetencyIds is not null) entity.SetWorkedCompetencies(request.WorkedCompetencyIds);
         await sessions.AddAsync(entity, ct);
         var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(cohort.Id, ct);
         return TrainingDeliveryMapper.ToDto(entity, expected, 0, mapper);
+    }
+
+    internal static async Task ValidateWorkedCompetenciesAsync(Guid versionId, IReadOnlyCollection<Guid>? ids, ICompetencyDefinitionRepository? definitions, CancellationToken ct)
+    {
+        if (ids is null || ids.Count == 0) return;
+        if (definitions is null || ids.Count > 200 || ids.Any(id => id == Guid.Empty))
+            throw new ValidationApplicationException("SESSION_COMPETENCIES_INVALID");
+        var keys = ids.Distinct().Select(id => new CompetencyDefinitionId(id)).ToArray();
+        var count = await definitions.Query(false).CountAsync(x =>
+            x.Active && x.ReferentialVersionId == versionId && keys.Contains(x.Id), ct);
+        if (count != keys.Length) throw new ConflictApplicationException("SESSION_COMPETENCY_REFERENTIAL_MISMATCH");
     }
 
     // Validate the CURRENT organization's persisted role profiles. JWT role strings are not
@@ -211,7 +224,7 @@ public sealed class CreateTrainingSessionCommandHandler(ICohortRepository cohort
     }
 }
 
-public sealed class UpdateTrainingSessionCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IOrganizationMemberRepository members, ICurrentUser currentUser, IObjectMapper mapper, IEnrollmentRepository enrollments, ICohortTrainerAssignmentRepository trainerAssignments, IOrganizationRepository organizations) : IRequestHandler<UpdateTrainingSessionCommand, TrainingSessionDto>
+public sealed class UpdateTrainingSessionCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IOrganizationMemberRepository members, ICurrentUser currentUser, IObjectMapper mapper, IEnrollmentRepository enrollments, ICohortTrainerAssignmentRepository trainerAssignments, IOrganizationRepository organizations, ICompetencyDefinitionRepository? competencyDefinitions = null) : IRequestHandler<UpdateTrainingSessionCommand, TrainingSessionDto>
 {
     public async Task<TrainingSessionDto> Handle(UpdateTrainingSessionCommand request, CancellationToken ct)
     {
@@ -225,7 +238,13 @@ public sealed class UpdateTrainingSessionCommandHandler(ITrainingSessionReposito
         await CreateTrainingSessionCommandHandler.ValidateParticipantsAsync(entity.CohortId, audienceMode, participantIds, enrollments, ct);
         var trainer = await CreateTrainingSessionCommandHandler.VerifiedTrainerAsync(currentUser, request.TrainerAuthGateUserId, request.TrainerDisplayName, members, entity.OrganizationId, PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Sessions.AssignTrainer, ct);
         await TrainingSessionScheduleGuard.EnsureTrainerAvailableAsync(sessions, entity.OrganizationId, trainer.Id, request.StartsAtUtc, request.EndsAtUtc, entity.Id, ct);
+        if (request.WorkedCompetencyIds is not null)
+        {
+            var cohort = await cohorts.GetByIdAsync(entity.CohortId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
+            await CreateTrainingSessionCommandHandler.ValidateWorkedCompetenciesAsync(cohort.ReferentialVersionId, request.WorkedCompetencyIds, competencyDefinitions, ct);
+        }
         entity.Update(TrainingDeliveryMapper.ParseType(request.Type), TrainingDeliveryMapper.ParseModality(request.Modality), request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, trainer.Id, trainer.Name, request.Location, request.Objective, request.Supports, request.Comments, audienceMode, participantIds);
+        if (request.WorkedCompetencyIds is not null) entity.SetWorkedCompetencies(request.WorkedCompetencyIds);
         var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(entity.CohortId, ct);
         return TrainingDeliveryMapper.ToDto(entity, expected, 0, mapper);
     }

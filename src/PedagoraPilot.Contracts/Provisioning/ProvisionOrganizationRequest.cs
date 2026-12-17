@@ -2,6 +2,7 @@ namespace PedagoraPilot.Contracts.Provisioning;
 public sealed record ProvisionOrganizationRequest
 {
     public Guid ExternalUserId { get; init; }
+    public Guid? AdditionalProvisioningOperationId { get; init; }
     public string LegalName { get; init; } = string.Empty;
     public string? CountryCode { get; init; }
     public ProvisionOrganizationOwner Owner { get; init; } = new();
