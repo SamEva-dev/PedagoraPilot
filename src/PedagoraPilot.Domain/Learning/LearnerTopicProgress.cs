@@ -102,6 +102,29 @@ public sealed class LearnerTopicProgress : AggregateRoot<LearnerTopicProgressId>
         RaiseDomainEvent(@event);
     }
 
+    // A real, finished presentation supplies date and duration without clearing
+    // preparation, qualitative feedback or manually defined evaluation criteria.
+    public void RecordPresentation(DateOnly date, int minutes, string? evaluator)
+    {
+        if (minutes is <= 0 or > 180) throw new DomainException("TOPIC_PRESENTATION_DURATION_INVALID");
+        Status = TopicProgressStatus.Presented;
+        PresentationDate = date;
+        PresentationDurationMinutes = minutes;
+        EvaluatorDisplayName = Normalize(evaluator, 200);
+        UpdatedAtUtc = DateTime.UtcNow;
+        RaiseDomainEvent(new LearnerTopicProgressUpdatedDomainEvent(Id, EnrollmentId, TopicId, OrganizationId));
+    }
+
+    public void ApplyPresentationAssessment(TopicProgressStatus status, string? evaluator)
+    {
+        if (status is not (TopicProgressStatus.Presented or TopicProgressStatus.Validated or TopicProgressStatus.Rework))
+            throw new DomainException("TOPIC_STATUS_INVALID");
+        Status = status;
+        EvaluatorDisplayName = Normalize(evaluator, 200);
+        UpdatedAtUtc = DateTime.UtcNow;
+        RaiseDomainEvent(new LearnerTopicProgressUpdatedDomainEvent(Id, EnrollmentId, TopicId, OrganizationId));
+    }
+
     // Learner-owned preparation never edits the trainer's assessment fields.
     public void SavePreparation(string? content, bool submit)
     {

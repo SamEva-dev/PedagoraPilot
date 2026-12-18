@@ -42,5 +42,5 @@ public sealed class TrainingSessionsController(IMediator mediator, ICurrentUser 
         return Ok(await mediator.Send(new GetAttendanceSheetQuery(new TrainingSessionId(id)), ct));
     }
     [HttpPut("{id:guid}/attendance"), HasPermission(PedagoraPilotPermissionCodes.Attendance.Manage)]
-    public Task<AttendanceSheetDto> SaveAttendance(Guid id, SaveAttendanceRequest request, CancellationToken ct) => mediator.Send(new SaveAttendanceCommand(new TrainingSessionId(id), request.Entries, request.AuditReason), ct);
+    public Task<AttendanceSheetDto> SaveAttendance(Guid id, SaveAttendanceRequest request, CancellationToken ct) => mediator.Send(new SaveAttendanceCommand(new TrainingSessionId(id), request.Entries, request.AuditReason, request.SessionComment, request.UpdateSessionComment), ct);
 }

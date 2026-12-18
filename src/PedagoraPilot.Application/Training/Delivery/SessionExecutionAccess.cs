@@ -40,13 +40,8 @@ internal static class SessionExecutionAccess
 
     internal static bool CanOpenAttendance(TrainingSession session, ICurrentUser current)
     {
-        if (!current.HasPermission(PedagoraPilotPermissionCodes.Attendance.View)) return false;
-        try
-        {
-            // The attendance feature retains its own existing permissions.
-            CreateTrainingSessionCommandHandler.EnsureTrainerCanView(session, current);
-            return true;
-        }
-        catch (ForbiddenApplicationException) { return false; }
+        // Caller already verified operational scope; the attendance endpoints
+        // independently enforce the attendance permission and the same scope.
+        return current.HasPermission(PedagoraPilotPermissionCodes.Attendance.View);
     }
 }

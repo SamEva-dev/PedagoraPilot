@@ -554,6 +554,10 @@ public sealed class RecordDrivingEvaluationCommandHandler(IEnrollmentRepository 
             var s = await sessions.GetByIdAsync(r.TrainingSessionId.Value, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SessionNotFound);
             if (s.OrganizationId != enrollment.OrganizationId || s.CohortId != enrollment.CohortId)
                 throw new ConflictApplicationException(ErrorKeys.DrivingSessionCohortMismatch);
+            // Timed rotations must be evaluated using their execution endpoint,
+            // which writes the same driving observation and competency records atomically.
+            if (s.ReadPerformances().Any(p => p.Kind == "driving"))
+                throw new ConflictApplicationException("DRIVING_USE_SESSION_EXECUTION");
             if (s.Type != TrainingSessionType.Driving || s.Status == TrainingSessionStatus.Cancelled
                 || s.StartsAtUtc > DateTimeOffset.UtcNow
                 || (s.AudienceMode == SessionAudienceMode.SelectedEnrollments

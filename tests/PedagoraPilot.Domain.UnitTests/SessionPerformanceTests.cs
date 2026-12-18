@@ -80,4 +80,34 @@ public sealed class SessionPerformanceTests
         Assert.Null(s.ReadPerformances().Single().EnrollmentId);
         Assert.Empty(s.ReadPerformances().Single().Assessments);
     }
+    [Fact]
+    public void Expired_timer_is_projected_at_three_hours_and_persisted_before_next_rotation()
+    {
+        var s=NewSession();s.Start();
+        var actor=Guid.NewGuid();var p=Guid.NewGuid();var c=Competencies();
+        Begin(s,p,Guid.NewGuid(),actor,c,Now);
+        Assert.Null(s.EffectivePerformances(Now.AddHours(2)).Single().EndedAtUtc);
+        var expired=s.EffectivePerformances(Now.AddHours(4)).Single();
+        Assert.Equal(Now.AddHours(3),expired.EndedAtUtc!.Value);
+        Assert.True(expired.EndedAutomatically);
+        Assert.Null(expired.EndedBy);
+        Assert.Null(s.ReadPerformances().Single().EndedAtUtc); // pure read
+        Begin(s,Guid.NewGuid(),Guid.NewGuid(),actor,c,Now.AddHours(4));
+        Assert.True(s.ReadPerformances().First().EndedAutomatically);
+        Assert.Null(s.ReadPerformances().Last().EndedAtUtc);
+    }
+
+    [Fact]
+    public void Manual_stop_preserves_actual_actor_and_name()
+    {
+        var s=NewSession();s.Start();
+        var actor=Guid.NewGuid();var stopper=Guid.NewGuid();var p=Guid.NewGuid();
+        Begin(s,p,Guid.NewGuid(),actor,Competencies(),Now);
+        s.EndPerformance(p,stopper,Now.AddMinutes(25),"Observation","Second formateur");
+        var row=s.ReadPerformances().Single();
+        Assert.Equal(actor,row.StartedBy);
+        Assert.Equal<Guid?>(stopper,row.EndedBy);
+        Assert.Equal("Second formateur",row.EndedByName);
+        Assert.False(row.EndedAutomatically);
+    }
 }

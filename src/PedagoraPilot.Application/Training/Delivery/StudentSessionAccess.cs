@@ -48,9 +48,9 @@ internal static class StudentSessionAccess
     {
         var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(session.StartsAtUtc,
             TimeZoneInfo.FindSystemTimeZoneById(session.TimeZoneId)).DateTime);
-        return enrollment.CohortId == session.CohortId
-            && enrollment.EnrolledOn <= date
-            && (!enrollment.EndedOn.HasValue || date <= enrollment.EndedOn.Value)
+        return enrollment.OrganizationId == session.OrganizationId && enrollment.CohortId == session.CohortId
+            && ((enrollment.EnrolledOn <= date && (!enrollment.EndedOn.HasValue || date <= enrollment.EndedOn.Value))
+                || session.ReadPerformances().Any(p => p.EnrollmentId == enrollment.Id.Value))
             && (session.AudienceMode == SessionAudienceMode.WholeCohort
                 || session.Participants.Any(p => p.EnrollmentId == enrollment.Id));
     }

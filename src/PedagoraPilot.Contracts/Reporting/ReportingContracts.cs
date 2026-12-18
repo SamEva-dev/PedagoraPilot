@@ -37,7 +37,7 @@ public sealed record CohortExportRowDto(Guid EnrollmentId, string LastName, stri
 public sealed record LearnerAttendanceDetailDto(DateTimeOffset StartsAtUtc, string SessionTitle, string Status, int MissedMinutes);
 public sealed record LearnerSkillCriterionDetailDto(Guid Id, string Code, string Title, string Level, decimal Score);
 public sealed record LearnerSkillDetailDto(Guid Id, string Code, string Title, decimal Progress, IReadOnlyCollection<LearnerSkillCriterionDetailDto> Criteria);
-public sealed record LearnerTopicDetailDto(Guid Id, string Code, int? Number, string Title, string Category, string Status, DateOnly? PreparationDate, DateOnly? PresentationDate);
+public sealed record LearnerTopicDetailDto(Guid Id, string Code, int? Number, string Title, string Category, string Status, DateOnly? PreparationDate, DateOnly? PresentationDate, int? PresentationDurationMinutes = null, string? EvaluatorDisplayName = null);
 public sealed record LearnerDrivingCriterionDetailDto(string Code, string Label, string Level);
 public sealed record LearnerDrivingDetailDto(Guid Id, DateTimeOffset EvaluatedAtUtc, string CompetencyCode, string Subject, string TrainerDisplayName, string Positive, string Difficulty, string NextGoal, IReadOnlyCollection<LearnerDrivingCriterionDetailDto> Criteria);
 public sealed record LearnerWorkplaceActivityDetailDto(string Code, string Title, string Status);

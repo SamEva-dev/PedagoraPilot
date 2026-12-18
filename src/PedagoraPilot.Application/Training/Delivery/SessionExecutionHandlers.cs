@@ -1,3 +1,4 @@
+using PedagoraPilot.Application.Abstractions.Audit;
 using DomainRelay.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using PedagoraPilot.Application.Abstractions.Messaging;
@@ -17,8 +18,8 @@ namespace PedagoraPilot.Application.Training.Delivery;
 public sealed record ListExecutionSessionsQuery(CohortId CohortId) : IQuery<IReadOnlyCollection<ExecutionSessionChoice>>;
 public sealed record GetSessionExecutionQuery(TrainingSessionId SessionId) : IQuery<SessionExecutionDto>;
 public sealed record BeginSessionPerformanceCommand(TrainingSessionId SessionId, BeginPerformanceRequest Request) : ICommand<SessionExecutionDto>;
-public sealed record EndSessionPerformanceCommand(TrainingSessionId SessionId, Guid PerformanceId, EndPerformanceRequest Request) : ICommand<SessionExecutionDto>;
-public sealed record AssessSessionPerformanceCommand(TrainingSessionId SessionId, Guid PerformanceId, AssessPerformanceRequest Request) : ICommand<SessionExecutionDto>;
+public sealed record EndSessionPerformanceCommand(TrainingSessionId SessionId, Guid PerformanceId, EndPerformanceRequest Request) : ICommand<SessionExecutionDto>, ISerializableTransactionalRequest;
+public sealed record AssessSessionPerformanceCommand(TrainingSessionId SessionId, Guid PerformanceId, AssessPerformanceRequest Request) : ICommand<SessionExecutionDto>, ISerializableTransactionalRequest;
 public sealed record GetLearnerPerformanceHistoryQuery(EnrollmentId EnrollmentId) : IQuery<IReadOnlyCollection<LearnerPerformanceHistoryDto>>;
 
 // Separate scoped execution surface: active cohort trainers may operate a session
@@ -28,7 +29,8 @@ public sealed class SessionExecutionHandlers(
     IEnrollmentRepository enrollments, ILearnerProfileRepository profiles, IPersonRepository people,
     IOrganizationMemberRepository members, ICohortTrainerAssignmentRepository assignments,
     IOrganizationRepository organizations, ICompetencyDefinitionRepository definitions,
-    IPedagogicalTopicRepository topics, ILearnerCompetencyRecordRepository records, ICurrentUser current)
+    IPedagogicalTopicRepository topics, ILearnerCompetencyRecordRepository records, ICurrentUser current,
+    IAttendanceSheetRepository attendance, ILearnerTopicProgressRepository topicProgress, AuditChangeCapture auditCapture, IDrivingEvaluationRepository drivingEvaluations)
     : IRequestHandler<ListExecutionSessionsQuery, IReadOnlyCollection<ExecutionSessionChoice>>,
       IRequestHandler<GetSessionExecutionQuery, SessionExecutionDto>,
       IRequestHandler<BeginSessionPerformanceCommand, SessionExecutionDto>,
@@ -100,14 +102,15 @@ public sealed class SessionExecutionHandlers(
     }
 
     private static ExecutionSessionChoice Choice(TrainingSession s) => new(s.Id.Value, s.CohortId.Value, s.Title,
-        TrainingDeliveryMapper.ToWire(s.Type), s.Status.ToString().ToLowerInvariant(), s.StartsAtUtc, s.EndsAtUtc);
+        TrainingDeliveryMapper.ToWire(s.Type), s.Status.ToString().ToLowerInvariant(), s.StartsAtUtc, s.EndsAtUtc) { TrainerDisplayName = s.TrainerDisplayName };
     private static string Level(CompetencyLevel level) => level switch {
         CompetencyLevel.Acquired => "acquired", CompetencyLevel.InProgress => "in_progress", CompetencyLevel.Rework => "rework", _ => "not_assessed"
     };
     private static SessionPerformanceDto Project(SessionPerformance p) => new(p.Id, p.EnrollmentId, p.PerformerName, p.Kind,
         p.Theme, p.TopicId, p.TopicTitle, p.Competencies.Select(c => new ExecutionCatalogChoice(c.Id,c.Code,c.Title)).ToArray(),
         p.StartedByName, p.StartedAtUtc, p.EndedAtUtc, p.Observation,
-        p.Assessments.Select(a => new ExecutionAssessmentDto(a.Id,a.CompetencyId,Level(a.Level),a.Comment,a.EvaluatorName,a.EvaluatedAtUtc)).ToArray());
+        p.Assessments.Select(a => new ExecutionAssessmentDto(a.Id,a.CompetencyId,Level(a.Level),a.Comment,a.EvaluatorName,a.EvaluatedAtUtc) { Positive = a.Positive, Difficulty = a.Difficulty, NextGoal = a.NextGoal }).ToArray())
+        { EndedByName = p.EndedByName ?? p.EndedBy?.ToString("D"), EndedAutomatically = p.EndedAutomatically };
 
     public async Task<IReadOnlyCollection<ExecutionSessionChoice>> Handle(ListExecutionSessionsQuery r, CancellationToken ct)
     {
@@ -144,7 +147,8 @@ public sealed class SessionExecutionHandlers(
             return false;
         }
         return all.Where(d => (s.Type != TrainingSessionType.Driving || drivingRoots.Count == 0 || InTree(d,drivingRoots))
-            && (worked.Count == 0 || InTree(d,worked))).ToArray();
+            && (worked.Count == 0 || InTree(d,worked))
+            && !all.Any(child => child.ParentId == d.Id)).ToArray();
     }
 
     private async Task<ExecutionLearnerChoice[]> Roster(TrainingSession s, CancellationToken ct)
@@ -166,7 +170,7 @@ public sealed class SessionExecutionHandlers(
         // Stop an already running timer even if the driving module was disabled meanwhile.
         var canStop = canManage || await CanManage(s,c,ct,requireEnabledModule:false);
         var canEvaluate = canManage && current.HasPermission(PedagoraPilotPermissionCodes.Skills.Evaluate);
-        var performances = s.ReadPerformances().Where(p => !own.HasValue || p.EnrollmentId == own.Value.Value ||
+        var performances = s.EffectivePerformances(DateTimeOffset.UtcNow).Where(p => !own.HasValue || p.EnrollmentId == own.Value.Value ||
             p.Kind == "lecture" && p.EnrollmentId is null).Select(p => own.HasValue && p.EnrollmentId is null ? Project(p) with { Observation = null } : Project(p)).ToArray();
         var catalog = canManage ? (await Catalog(s,c,ct)).Select(d => new ExecutionCatalogChoice(d.Id.Value,d.Code,d.Title)).ToArray() : [];
         var topicRows = canManage && s.Type != TrainingSessionType.Driving
@@ -190,6 +194,7 @@ public sealed class SessionExecutionHandlers(
         var (s,c,_) = await Load(r.SessionId,true,ct);
         await EnsureManage(s,c,ct);
         var request = r.Request;
+        s.ExpirePerformances(DateTimeOffset.UtcNow);
         if (s.ReadPerformances().Any(p=>p.Id==request.PerformanceId)) return await Detail(s,c,null,ct);
         var ids = request.CompetencyIds?.Distinct().ToArray() ?? [];
         if (ids.Length > 30 || ids.Any(x=>x==Guid.Empty) || request.PerformanceId==Guid.Empty)
@@ -220,11 +225,79 @@ public sealed class SessionExecutionHandlers(
         return await Detail(s,c,null,ct);
     }
 
+    private static int PresentationMinutes(SessionPerformance p) =>
+        Math.Clamp((int)Math.Ceiling((p.EndedAtUtc!.Value - p.StartedAtUtc).TotalMinutes), 1, 180);
+
+    private async Task<LearnerTopicProgress> TopicRecord(TrainingSession s, SessionPerformance p, CancellationToken ct)
+    {
+        var enrollment = new EnrollmentId(p.EnrollmentId!.Value);
+        var topicId = new PedagogicalTopicId(p.TopicId!.Value);
+        var row = await topicProgress.FindAsync(enrollment, topicId, true, ct);
+        if (row is null)
+        {
+            row = LearnerTopicProgress.Create(s.OrganizationId, enrollment, topicId);
+            await topicProgress.AddAsync(row, ct);
+        }
+        return row;
+    }
+
+    private async Task SynchronizePresentation(TrainingSession s, SessionPerformance p,
+        EndSessionPerformanceCommand command, CancellationToken ct)
+    {
+        if (p.Kind != "presentation" || !p.EnrollmentId.HasValue || !p.EndedAtUtc.HasValue || p.EndedAutomatically)
+            return;
+        var enrollment = new EnrollmentId(p.EnrollmentId.Value);
+        var eligible = await GetAttendanceSheetQueryHandler.ResolveEligibleEnrollmentIdsAsync(s, enrollments, ct);
+        if (!eligible.Contains(enrollment)) return;
+
+        var minutes = PresentationMinutes(p);
+        var sheet = await attendance.GetBySessionIdAsync(s.Id, true, ct);
+        if (sheet is null)
+        {
+            sheet = AttendanceSheet.Create(s.OrganizationId,s.Id,s.CohortId,s.PlannedMinutes,eligible);
+            await attendance.AddAsync(sheet,ct);
+        }
+        else sheet.SynchronizeEnrollments(eligible);
+
+        // Only a pending attendance entry can be inferred from a finished presentation.
+        // Never overwrite a trainer's existing attendance or credit the full planned duration.
+        var entry = sheet.Entries.Single(x => x.EnrollmentId == enrollment);
+        if (entry.Status == AttendanceStatus.Pending)
+        {
+            var before = AuditChangeCapture.Attendance(sheet, [enrollment.Value]);
+            sheet.Record(enrollment, AttendanceStatus.Present, null, null,
+                Math.Min(minutes,sheet.ExpectedMinutes), false, entry.Comment);
+            sheet.MarkRecorded();
+            auditCapture.Record(command,before,AuditChangeCapture.Attendance(sheet,[enrollment.Value]),null);
+        }
+        if (p.TopicId.HasValue)
+        {
+            var row = await TopicRecord(s,p,ct);
+            var presentationDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(p.EndedAtUtc.Value,
+                TimeZoneInfo.FindSystemTimeZoneById(s.TimeZoneId)).DateTime);
+            row.RecordPresentation(presentationDate,minutes,p.EndedByName ?? p.StartedByName);
+        }
+    }
+
+    private async Task<bool> IsLatestPresentation(TrainingSession s, SessionPerformance p, CancellationToken ct)
+    {
+        var other = await sessions.Query(false).Where(x => x.OrganizationId == s.OrganizationId &&
+            x.CohortId == s.CohortId && x.Id != s.Id).ToListAsync(ct);
+        return !other.Append(s).SelectMany(x => x.ReadPerformances())
+            .Any(x => x.Id != p.Id && x.Kind == "presentation" && x.EnrollmentId == p.EnrollmentId &&
+                x.TopicId == p.TopicId && x.EndedAtUtc.HasValue && !x.EndedAutomatically &&
+                x.EndedAtUtc.Value > p.EndedAtUtc!.Value);
+    }
+
     public async Task<SessionExecutionDto> Handle(EndSessionPerformanceCommand r, CancellationToken ct)
     {
         var (s,c,_) = await Load(r.SessionId,true,ct);
         await EnsureManage(s,c,ct,requireEnabledModule:false);
-        s.EndPerformance(r.PerformanceId,current.UserId!.Value,DateTimeOffset.UtcNow,r.Request.Observation);
+        var alreadyEnded = s.ReadPerformances().SingleOrDefault(p=>p.Id==r.PerformanceId)?.EndedAtUtc.HasValue == true;
+        s.EndPerformance(r.PerformanceId,current.UserId!.Value,DateTimeOffset.UtcNow,r.Request.Observation,
+            current.DisplayName ?? current.Email ?? current.UserId.Value.ToString("D"));
+        if (!alreadyEnded)
+            await SynchronizePresentation(s,s.ReadPerformances().Single(p=>p.Id==r.PerformanceId),r,ct);
         return await Detail(s,c,null,ct);
     }
 
@@ -234,6 +307,7 @@ public sealed class SessionExecutionHandlers(
         await EnsureManage(s,c,ct);
         if (!current.HasPermission(PedagoraPilotPermissionCodes.Skills.Evaluate))
             throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
+        s.ExpirePerformances(DateTimeOffset.UtcNow);
         var p = s.ReadPerformances().SingleOrDefault(x=>x.Id==r.PerformanceId)
             ?? throw new NotFoundApplicationException("PERFORMANCE_NOT_FOUND");
         if (p.Assessments.Any(x=>x.Id==r.Request.AssessmentId)) return await Detail(s,c,null,ct);
@@ -250,14 +324,50 @@ public sealed class SessionExecutionHandlers(
         var now = DateTimeOffset.UtcNow;
         var actor = current.UserId!.Value;
         var name = current.DisplayName ?? current.Email ?? actor.ToString("D");
-        s.AppendPerformanceAssessment(p.Id, new PerformanceAssessment(r.Request.AssessmentId,definition.Id.Value,level,r.Request.Comment,actor,name,now));
+        var driving = p.Kind == "driving" && s.Type == TrainingSessionType.Driving;
+        if (!driving && (r.Request.Positive is not null || r.Request.Difficulty is not null || r.Request.NextGoal is not null))
+            throw new ValidationApplicationException("PERFORMANCE_ASSESSMENT_INVALID");
+        s.AppendPerformanceAssessment(p.Id, new PerformanceAssessment(r.Request.AssessmentId,definition.Id.Value,level,r.Request.Comment,actor,name,now)
+        {
+            Positive = r.Request.Positive, Difficulty = r.Request.Difficulty, NextGoal = r.Request.NextGoal
+        });
+        if (driving)
+        {
+            // Same assessment identity, same transaction. The existing individual
+            // driving record remains the source for signature requests and reports.
+            var feedback = s.ReadPerformances().Single(x => x.Id == p.Id).Assessments.Single(x => x.Id == r.Request.AssessmentId);
+            var observation = string.Join("\n", new[] { p.Observation, feedback.Comment }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            var evaluation = DrivingEvaluation.Create(s.OrganizationId, e.Id, definition.Id, s.Id,
+                now, actor.ToString("D"), name, $"{p.Theme} — {definition.Code}", feedback.Positive, feedback.Difficulty,
+                feedback.NextGoal, observation, [(definition.Code, definition.Title, level)],
+                new DrivingEvaluationId(feedback.Id));
+            await drivingEvaluations.AddAsync(evaluation, ct);
+        }
         var record = await records.FindAsync(e.Id,definition.Id,true,ct);
+        var before = AuditChangeCapture.Competency(record);
         if (record is null)
         {
             record = LearnerCompetencyRecord.Create(s.OrganizationId,e.Id,definition.Id);
             await records.AddAsync(record,ct);
         }
         record.Evaluate(level,null,r.Request.Comment,actor,name,now);
+        auditCapture.Record(r,before,AuditChangeCapture.Competency(record),null);
+
+        var updated = s.ReadPerformances().Single(x=>x.Id==p.Id);
+        if (updated.Kind == "presentation" && updated.TopicId.HasValue && !updated.EndedAutomatically &&
+            await IsLatestPresentation(s,updated,ct))
+        {
+            var row = await TopicRecord(s,updated,ct);
+            if (!row.PresentationDate.HasValue)
+                row.RecordPresentation(DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(updated.EndedAtUtc!.Value,
+                    TimeZoneInfo.FindSystemTimeZoneById(s.TimeZoneId)).DateTime),PresentationMinutes(updated),updated.EndedByName ?? updated.StartedByName);
+            var latest = updated.Assessments.GroupBy(x=>x.CompetencyId)
+                .ToDictionary(g=>g.Key,g=>g.Last().Level);
+            var status = latest.Values.Any(x=>x==CompetencyLevel.Rework) ? TopicProgressStatus.Rework :
+                updated.Competencies.All(x=>latest.TryGetValue(x.Id,out var value) && value==CompetencyLevel.Acquired)
+                    ? TopicProgressStatus.Validated : TopicProgressStatus.Presented;
+            row.ApplyPresentationAssessment(status,name);
+        }
         return await Detail(s,c,null,ct);
     }
 
@@ -272,7 +382,7 @@ public sealed class SessionExecutionHandlers(
             .Where(x=>x.OrganizationId==e.OrganizationId && x.CohortId==e.CohortId).ToListAsync(ct);
         return rows.Where(s => (s.Type!=TrainingSessionType.Driving || current.HasPermission(PedagoraPilotPermissionCodes.Driving.View)) &&
                 (!Self || StudentSessionAccess.IsParticipant(s,e)))
-            .SelectMany(s=>s.ReadPerformances().Where(p=>p.EnrollmentId==e.Id.Value).Select(p=>new LearnerPerformanceHistoryDto(Choice(s),Project(p))))
+            .SelectMany(s=>s.EffectivePerformances(DateTimeOffset.UtcNow).Where(p=>p.EnrollmentId==e.Id.Value).Select(p=>new LearnerPerformanceHistoryDto(Choice(s),Project(p))))
             .OrderByDescending(x=>x.Performance.StartedAtUtc).ToArray();
     }
 }

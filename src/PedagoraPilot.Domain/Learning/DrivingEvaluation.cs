@@ -51,9 +51,11 @@ public sealed class DrivingEvaluation : AggregateRoot<DrivingEvaluationId>
     public DateTime UpdatedAtUtc { get; private set; }
     public long Version { get; private set; }
 
-    public static DrivingEvaluation Create(Guid organizationId, EnrollmentId enrollmentId, CompetencyDefinitionId competencyDefinitionId, TrainingSessionId? trainingSessionId, DateTimeOffset evaluatedAtUtc, string? trainerAuthGateUserId, string trainerDisplayName, string subject, string? positive, string? difficulty, string? nextGoal, string? freeObservation, IEnumerable<(string Code, string Label, CompetencyLevel Level)> criteria)
+    public static DrivingEvaluation Create(Guid organizationId, EnrollmentId enrollmentId, CompetencyDefinitionId competencyDefinitionId, TrainingSessionId? trainingSessionId, DateTimeOffset evaluatedAtUtc, string? trainerAuthGateUserId, string trainerDisplayName, string subject, string? positive, string? difficulty, string? nextGoal, string? freeObservation, IEnumerable<(string Code, string Label, CompetencyLevel Level)> criteria, DrivingEvaluationId? sourceAssessmentId = null)
     {
-        var e = new DrivingEvaluation(DrivingEvaluationId.New(), organizationId, enrollmentId, competencyDefinitionId, trainingSessionId, evaluatedAtUtc, trainerAuthGateUserId, trainerDisplayName, subject, positive, difficulty, nextGoal, freeObservation);
+        if (sourceAssessmentId.HasValue && sourceAssessmentId.Value.IsEmpty)
+            throw new DomainException("DRIVING_ASSESSMENT_ID_INVALID");
+        var e = new DrivingEvaluation(sourceAssessmentId ?? DrivingEvaluationId.New(), organizationId, enrollmentId, competencyDefinitionId, trainingSessionId, evaluatedAtUtc, trainerAuthGateUserId, trainerDisplayName, subject, positive, difficulty, nextGoal, freeObservation);
         foreach (var c in criteria)
             e._criteria.Add(new DrivingEvaluationCriterion(DrivingEvaluationCriterionId.New(), e.Id, c.Code, c.Label, c.Level));
         if (e._criteria.Count == 0)

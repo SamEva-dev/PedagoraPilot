@@ -66,12 +66,31 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
     public IReadOnlyCollection<SessionPerformance> ReadPerformances() =>
         JsonSerializer.Deserialize<SessionPerformance[]>(PerformancesJson) ?? [];
 
+    public static readonly TimeSpan PerformanceLimit = TimeSpan.FromHours(3);
+
+    // GETs remain side-effect free: expiration is deterministic even with no client connected.
+    public IReadOnlyCollection<SessionPerformance> EffectivePerformances(DateTimeOffset now) =>
+        ReadPerformances().Select(row => Expire(row, now)).ToArray();
+
+    private static SessionPerformance Expire(SessionPerformance row, DateTimeOffset now) =>
+        !row.EndedAtUtc.HasValue && now >= row.StartedAtUtc + PerformanceLimit
+            ? row with { EndedAtUtc = row.StartedAtUtc + PerformanceLimit, EndedAutomatically = true }
+            : row;
+
+    public void ExpirePerformances(DateTimeOffset now)
+    {
+        var before = ReadPerformances().ToArray();
+        var after = before.Select(row => Expire(row, now)).ToArray();
+        if (!before.SequenceEqual(after)) SavePerformances(after);
+    }
+
     public void BeginPerformance(Guid id, Guid? enrollmentId, string performerName, string kind,
         string theme, Guid? topicId, string? topicTitle, PerformanceCompetency[] competencies,
         Guid actorId, string actorName, DateTimeOffset now)
     {
         if (Status != TrainingSessionStatus.InProgress)
             throw new DomainException("PERFORMANCE_SESSION_NOT_RUNNING");
+        ExpirePerformances(now);
         var rows = ReadPerformances();
         if (rows.Any(x => x.Id == id)) return;
         if (rows.Any(x => x.EndedAtUtc is null))
@@ -92,8 +111,9 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
             actorId, actorName, now.ToUniversalTime(), null, null, null, [])).ToArray());
     }
 
-    public void EndPerformance(Guid id, Guid actorId, DateTimeOffset now, string? observation)
+    public void EndPerformance(Guid id, Guid actorId, DateTimeOffset now, string? observation, string? actorName = null)
     {
+        ExpirePerformances(now);
         var rows = ReadPerformances().ToArray();
         var index = Array.FindIndex(rows, x => x.Id == id);
         if (index < 0) throw new DomainException("PERFORMANCE_NOT_FOUND");
@@ -101,7 +121,7 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
         if (row.EndedAtUtc.HasValue) return;
         if (Status != TrainingSessionStatus.InProgress || now < row.StartedAtUtc || actorId == Guid.Empty)
             throw new DomainException("PERFORMANCE_INVALID");
-        rows[index] = row with { EndedAtUtc = now.ToUniversalTime(), EndedBy = actorId,
+        rows[index] = row with { EndedAtUtc = now.ToUniversalTime(), EndedBy = actorId, EndedByName = NormalizeOptional(actorName, 200),
             Observation = NormalizeOptional(observation, 2000) };
         SavePerformances(rows);
     }
@@ -119,7 +139,10 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
             assessment.Id == Guid.Empty || assessment.EvaluatorId == Guid.Empty || row.Assessments.Length >= 100)
             throw new DomainException("PERFORMANCE_ASSESSMENT_INVALID");
         rows[index] = row with { Assessments = row.Assessments.Append(assessment with {
-            Comment = NormalizeOptional(assessment.Comment, 2000)
+            Comment = NormalizeOptional(assessment.Comment, 2000),
+            Positive = NormalizeOptional(assessment.Positive, 2000),
+            Difficulty = NormalizeOptional(assessment.Difficulty, 2000),
+            NextGoal = NormalizeOptional(assessment.NextGoal, 2000)
         }).ToArray() };
         SavePerformances(rows);
     }
@@ -174,6 +197,14 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
         Comments = NormalizeOptional(comments, 4000);
         AudienceMode = audienceMode;
         SetParticipants(audienceMode, participantEnrollmentIds);
+        UpdatedAtUtc = DateTime.UtcNow;
+        RaiseDomainEvent(new TrainingSessionUpdatedDomainEvent(Id, OrganizationId, SiteId, CohortId));
+    }
+
+    public void SetAttendanceComment(string? comment)
+    {
+        if (Status == TrainingSessionStatus.Cancelled) throw new DomainException("SESSION_CANCELLED");
+        Comments = NormalizeOptional(comment, 4000);
         UpdatedAtUtc = DateTime.UtcNow;
         RaiseDomainEvent(new TrainingSessionUpdatedDomainEvent(Id, OrganizationId, SiteId, CohortId));
     }

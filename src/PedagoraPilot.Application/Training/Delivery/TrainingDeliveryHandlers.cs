@@ -93,6 +93,7 @@ public sealed class CreateTrainingSessionCommandHandler(ICohortRepository cohort
         var participantIds = (request.ParticipantEnrollmentIds ?? Array.Empty<Guid>()).Select(x => new EnrollmentId(x)).ToArray();
         await ValidateParticipantsAsync(cohort.Id, audienceMode, participantIds, enrollments, ct);
         var trainer = await VerifiedTrainerAsync(currentUser, request.TrainerAuthGateUserId, request.TrainerDisplayName, members, cohort.OrganizationId, PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Sessions.AssignTrainer, ct);
+        await TrainingSessionScheduleGuard.EnsureCohortAvailableAsync(sessions, cohort.OrganizationId, cohort.Id, request.StartsAtUtc, request.EndsAtUtc, null, ct);
         await TrainingSessionScheduleGuard.EnsureTrainerAvailableAsync(sessions, cohort.OrganizationId, trainer.Id, request.StartsAtUtc, request.EndsAtUtc, null, ct);
         var entity = TrainingSession.Create(cohort.OrganizationId, cohort.SiteId, cohort.Id, TrainingDeliveryMapper.ParseType(request.Type), TrainingDeliveryMapper.ParseModality(request.Modality), request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, trainer.Id, trainer.Name, request.Location, request.Objective, request.Supports, request.Comments, audienceMode, participantIds, request.ExternalKey);
         await ValidateWorkedCompetenciesAsync(cohort.ReferentialVersionId, request.WorkedCompetencyIds, competencyDefinitions, ct);
@@ -237,6 +238,7 @@ public sealed class UpdateTrainingSessionCommandHandler(ITrainingSessionReposito
         var participantIds = (request.ParticipantEnrollmentIds ?? Array.Empty<Guid>()).Select(x => new EnrollmentId(x)).ToArray();
         await CreateTrainingSessionCommandHandler.ValidateParticipantsAsync(entity.CohortId, audienceMode, participantIds, enrollments, ct);
         var trainer = await CreateTrainingSessionCommandHandler.VerifiedTrainerAsync(currentUser, request.TrainerAuthGateUserId, request.TrainerDisplayName, members, entity.OrganizationId, PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Sessions.AssignTrainer, ct);
+        await TrainingSessionScheduleGuard.EnsureCohortAvailableAsync(sessions, entity.OrganizationId, entity.CohortId, request.StartsAtUtc, request.EndsAtUtc, entity.Id, ct);
         await TrainingSessionScheduleGuard.EnsureTrainerAvailableAsync(sessions, entity.OrganizationId, trainer.Id, request.StartsAtUtc, request.EndsAtUtc, entity.Id, ct);
         if (request.WorkedCompetencyIds is not null)
         {
@@ -259,6 +261,7 @@ public sealed class CancelTrainingSessionCommandHandler(ITrainingSessionReposito
         await TrainingSessionContextualAccess.EnsureAsync(entity, cohorts, offerings, currentUser, manage: true, ct);
         CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(entity, currentUser);
         await CreateTrainingSessionCommandHandler.EnsureTrainerAssignmentAsync(currentUser, memberRoles, trainerAssignments, organizations, entity.OrganizationId, entity.CohortId, ct);
+        entity.ExpirePerformances(DateTimeOffset.UtcNow);
         entity.Cancel();
         var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(entity.CohortId, ct);
         return TrainingDeliveryMapper.ToDto(entity, expected, 0, mapper);
@@ -300,6 +303,7 @@ public sealed class CompleteTrainingSessionCommandHandler(ITrainingSessionReposi
         {
             await SessionExecutionAccess.EnsureCanExecuteAsync(entity, currentUser, memberRoles, trainerAssignments, ct);
         }
+        entity.ExpirePerformances(DateTimeOffset.UtcNow);
         entity.Complete();
         var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(entity.CohortId, ct);
         return TrainingDeliveryMapper.ToDto(entity, expected, 0, mapper);
@@ -395,14 +399,22 @@ public sealed class GetTrainingSessionsQueryHandler(ITrainingSessionRepository s
     }
 }
 
-public sealed class GetTrainingSessionQueryHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IAttendanceSheetRepository attendance, IEnrollmentRepository enrollments, ILearnerProfileRepository profiles, IPersonRepository people, ICurrentUser currentUser, IObjectMapper mapper) : IRequestHandler<GetTrainingSessionQuery, TrainingSessionDto>
+public sealed class GetTrainingSessionQueryHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IAttendanceSheetRepository attendance, IEnrollmentRepository enrollments, ILearnerProfileRepository profiles, IPersonRepository people, ICurrentUser currentUser, IObjectMapper mapper, IOrganizationMemberRepository? members = null, ICohortTrainerAssignmentRepository? assignments = null) : IRequestHandler<GetTrainingSessionQuery, TrainingSessionDto>
 {
     public async Task<TrainingSessionDto> Handle(GetTrainingSessionQuery request, CancellationToken ct)
     {
         var entity = await sessions.GetByIdAsync(request.Id, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SessionNotFound);
         CreateTrainingSessionCommandHandler.EnsureOrganizationScope(entity.OrganizationId, currentUser);
         await TrainingSessionContextualAccess.EnsureAsync(entity, cohorts, offerings, currentUser, manage: false, ct);
-        CreateTrainingSessionCommandHandler.EnsureTrainerCanView(entity, currentUser);
+        try { CreateTrainingSessionCommandHandler.EnsureTrainerCanView(entity, currentUser); }
+        catch (ForbiddenApplicationException)
+        {
+            if (members is null || assignments is null ||
+                !currentUser.HasPermission(PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Attendance.View))
+                throw;
+            await TrainingSessionContextualAccess.EnsureAsync(entity, cohorts, offerings, currentUser, manage: true, ct);
+            await SessionExecutionAccess.EnsureCanExecuteAsync(entity, currentUser, members, assignments, ct);
+        }
         EnrollmentId? self = null;
         if (LearnerSelfAccess.Applies(currentUser))
             self = StudentSessionAccess.EnsureParticipant(entity,
@@ -420,14 +432,22 @@ public sealed class GetTrainingSessionQueryHandler(ITrainingSessionRepository se
     }
 }
 
-public sealed class GetAttendanceSheetQueryHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IAttendanceSheetRepository sheets, IEnrollmentRepository enrollments, ILearnerProfileRepository learners, IPersonRepository people, ICurrentUser currentUser, IObjectMapper mapper) : IRequestHandler<GetAttendanceSheetQuery, AttendanceSheetDto>
+public sealed class GetAttendanceSheetQueryHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IAttendanceSheetRepository sheets, IEnrollmentRepository enrollments, ILearnerProfileRepository learners, IPersonRepository people, ICurrentUser currentUser, IObjectMapper mapper, IOrganizationMemberRepository? members = null, ICohortTrainerAssignmentRepository? assignments = null) : IRequestHandler<GetAttendanceSheetQuery, AttendanceSheetDto>
 {
     public async Task<AttendanceSheetDto> Handle(GetAttendanceSheetQuery request, CancellationToken ct)
     {
         var session = await sessions.GetByIdAsync(request.SessionId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SessionNotFound);
         CreateTrainingSessionCommandHandler.EnsureOrganizationScope(session.OrganizationId, currentUser);
         await TrainingSessionContextualAccess.EnsureAsync(session, cohorts, offerings, currentUser, manage: false, ct);
-        CreateTrainingSessionCommandHandler.EnsureTrainerCanView(session, currentUser);
+        try { CreateTrainingSessionCommandHandler.EnsureTrainerCanView(session, currentUser); }
+        catch (ForbiddenApplicationException)
+        {
+            if (members is null || assignments is null ||
+                !currentUser.HasPermission(PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Attendance.View))
+                throw;
+            await TrainingSessionContextualAccess.EnsureAsync(session, cohorts, offerings, currentUser, manage: true, ct);
+            await SessionExecutionAccess.EnsureCanExecuteAsync(session, currentUser, members, assignments, ct);
+        }
         EnrollmentId? self = null;
         if (LearnerSelfAccess.Applies(currentUser))
             self = StudentSessionAccess.EnsureParticipant(session,
@@ -440,7 +460,7 @@ public sealed class GetAttendanceSheetQueryHandler(ITrainingSessionRepository se
             sheet = AttendanceSheet.Preview(session.OrganizationId, session.Id, session.CohortId, session.PlannedMinutes, enrollmentIds);
         }
 
-        return await BuildAttendanceDto(sheet, enrollments, learners, people, mapper, ct, self);
+        return (await BuildAttendanceDto(sheet, enrollments, learners, people, mapper, ct, self)) with { SessionComment = self.HasValue ? null : session.Comments };
     }
 
     internal static async Task<EnrollmentId[]> ResolveEligibleEnrollmentIdsAsync(TrainingSession session, IEnrollmentRepository enrollments, CancellationToken ct)
@@ -490,19 +510,28 @@ public sealed class GetAttendanceSheetQueryHandler(ITrainingSessionRepository se
     }
 }
 
-public sealed class SaveAttendanceCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IAttendanceSheetRepository sheets, IEnrollmentRepository enrollments, ILearnerProfileRepository learners, IPersonRepository people, ICurrentUser currentUser, IObjectMapper mapper, AuditChangeCapture? auditCapture = null) : IRequestHandler<SaveAttendanceCommand, AttendanceSheetDto>
+public sealed class SaveAttendanceCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, IAttendanceSheetRepository sheets, IEnrollmentRepository enrollments, ILearnerProfileRepository learners, IPersonRepository people, ICurrentUser currentUser, IObjectMapper mapper, AuditChangeCapture? auditCapture = null, IOrganizationMemberRepository? members = null, ICohortTrainerAssignmentRepository? assignments = null) : IRequestHandler<SaveAttendanceCommand, AttendanceSheetDto>
 {
     public async Task<AttendanceSheetDto> Handle(SaveAttendanceCommand request, CancellationToken ct)
     {
-        var session = await sessions.GetByIdAsync(request.SessionId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SessionNotFound);
+        var session = await sessions.GetByIdAsync(request.SessionId, request.UpdateSessionComment, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SessionNotFound);
         CreateTrainingSessionCommandHandler.EnsureOrganizationScope(session.OrganizationId, currentUser);
         await TrainingSessionContextualAccess.EnsureAsync(session, cohorts, offerings, currentUser, manage: true, ct);
-        CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(session, currentUser);
+        try { CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(session, currentUser); }
+        catch (ForbiddenApplicationException)
+        {
+            if (members is null || assignments is null ||
+                !currentUser.HasPermission(PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Attendance.Manage))
+                throw;
+            await TrainingSessionContextualAccess.EnsureAsync(session, cohorts, offerings, currentUser, manage: true, ct);
+            await SessionExecutionAccess.EnsureCanExecuteAsync(session, currentUser, members, assignments, ct);
+        }
         if (session.Status == TrainingSessionStatus.Cancelled)
             throw new ConflictApplicationException(ErrorKeys.SessionCancelled);
         var active = await GetAttendanceSheetQueryHandler.ResolveEligibleEnrollmentIdsAsync(session, enrollments, ct);
         var allowed = active.ToHashSet();
         var sheet = await sheets.GetBySessionIdAsync(session.Id, true, ct);
+        var oldComment = session.Comments;
         var auditBefore = AuditChangeCapture.Attendance(sheet, request.Entries.Select(e => e.EnrollmentId).ToArray());
         if (sheet is null)
         {
@@ -532,8 +561,16 @@ public sealed class SaveAttendanceCommandHandler(ITrainingSessionRepository sess
         var auditAfter = AuditChangeCapture.Attendance(sheet, request.Entries.Select(e => e.EnrollmentId).ToArray());
         var pendingSubjects = auditBefore.Where(x => x.Field == "attendance.status" && x.Value == "Pending").Select(x => x.SubjectId).ToHashSet();
         var reason = AuditCorrectionReason.Validate(request.AuditReason, auditBefore, auditAfter, "attendance.", x => pendingSubjects.Contains(x.SubjectId));
-        auditCapture?.Record(request, auditBefore, auditAfter, reason);
+        if (request.UpdateSessionComment)
+        {
+            if (request.SessionComment?.Length > 4000)
+                throw new ValidationApplicationException("SESSION_COMMENT_TOO_LONG");
+            session.SetAttendanceComment(request.SessionComment);
+        }
+        auditCapture?.Record(request,
+            auditBefore.Append(AuditChangeCapture.Field(session.Id.Value,"session.comment",oldComment)),
+            auditAfter.Append(AuditChangeCapture.Field(session.Id.Value,"session.comment",session.Comments)),reason);
         sheet.MarkRecorded();
-        return await GetAttendanceSheetQueryHandler.BuildAttendanceDto(sheet, enrollments, learners, people, mapper, ct);
+        return (await GetAttendanceSheetQueryHandler.BuildAttendanceDto(sheet, enrollments, learners, people, mapper, ct)) with { SessionComment = session.Comments };
     }
 }

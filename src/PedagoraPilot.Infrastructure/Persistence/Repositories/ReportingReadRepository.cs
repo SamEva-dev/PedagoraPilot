@@ -581,7 +581,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             .ToListAsync(ct);
         var topicProgressRows = await db.LearnerTopicProgressRows.AsNoTracking()
             .Where(x => x.EnrollmentId == header.EnrollmentId)
-            .Select(x => new { x.TopicId, x.Status, x.PreparationDate, x.PresentationDate })
+            .Select(x => new { x.TopicId, x.Status, x.PreparationDate, x.PresentationDate, x.PresentationDurationMinutes, x.EvaluatorDisplayName })
             .ToListAsync(ct);
         var progressByTopic = topicProgressRows.ToDictionary(x => x.TopicId);
         var topics = topicDefinitions.Select(topic =>
@@ -590,7 +590,7 @@ public sealed class ReportingReadRepository(PedagoraPilotDbContext db) : IReport
             return new LearnerTopicDetailDto(
                 topic.Id.Value, topic.Code ?? string.Empty, topic.Number, topic.Title ?? string.Empty, topic.Category ?? string.Empty,
                 progress is null ? "not_started" : NormalizeTopicStatus(progress.Status),
-                progress?.PreparationDate, progress?.PresentationDate);
+                progress?.PreparationDate, progress?.PresentationDate, progress?.PresentationDurationMinutes, progress?.EvaluatorDisplayName);
         }).ToArray();
 
         var drivingRows = await db.DrivingEvaluations.AsNoTracking()

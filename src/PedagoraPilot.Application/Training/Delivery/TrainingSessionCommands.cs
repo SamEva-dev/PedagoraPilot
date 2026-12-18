@@ -4,12 +4,12 @@ using PedagoraPilot.Contracts.Training;
 using PedagoraPilot.Domain.Identifiers;
 
 namespace PedagoraPilot.Application.Training.Delivery;
-public sealed record CreateTrainingSessionCommand(CohortId CohortId, string Type, string Modality, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string TimeZoneId, string? TrainerAuthGateUserId, string? TrainerDisplayName, string? Location, string? Objective, string? Supports, string? Comments, string AudienceMode, IReadOnlyCollection<Guid>? ParticipantEnrollmentIds, string? ExternalKey, IReadOnlyCollection<Guid>? WorkedCompetencyIds = null) : ICommand<TrainingSessionDto>;
-public sealed record UpdateTrainingSessionCommand(TrainingSessionId Id, string Type, string Modality, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string TimeZoneId, string? TrainerAuthGateUserId, string? TrainerDisplayName, string? Location, string? Objective, string? Supports, string? Comments, string AudienceMode, IReadOnlyCollection<Guid>? ParticipantEnrollmentIds, IReadOnlyCollection<Guid>? WorkedCompetencyIds = null) : ICommand<TrainingSessionDto>;
+public sealed record CreateTrainingSessionCommand(CohortId CohortId, string Type, string Modality, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string TimeZoneId, string? TrainerAuthGateUserId, string? TrainerDisplayName, string? Location, string? Objective, string? Supports, string? Comments, string AudienceMode, IReadOnlyCollection<Guid>? ParticipantEnrollmentIds, string? ExternalKey, IReadOnlyCollection<Guid>? WorkedCompetencyIds = null) : ICommand<TrainingSessionDto>, ISerializableTransactionalRequest;
+public sealed record UpdateTrainingSessionCommand(TrainingSessionId Id, string Type, string Modality, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string TimeZoneId, string? TrainerAuthGateUserId, string? TrainerDisplayName, string? Location, string? Objective, string? Supports, string? Comments, string AudienceMode, IReadOnlyCollection<Guid>? ParticipantEnrollmentIds, IReadOnlyCollection<Guid>? WorkedCompetencyIds = null) : ICommand<TrainingSessionDto>, ISerializableTransactionalRequest;
 public sealed record CancelTrainingSessionCommand(TrainingSessionId Id) : ICommand<TrainingSessionDto>;
 public sealed record StartTrainingSessionCommand(TrainingSessionId Id) : ICommand<TrainingSessionDto>;
 public sealed record CompleteTrainingSessionCommand(TrainingSessionId Id) : ICommand<TrainingSessionDto>;
-public sealed record SaveAttendanceCommand(TrainingSessionId SessionId, IReadOnlyCollection<AttendanceEntryUpdateRequest> Entries, string? AuditReason = null) : ICommand<AttendanceSheetDto>;
+public sealed record SaveAttendanceCommand(TrainingSessionId SessionId, IReadOnlyCollection<AttendanceEntryUpdateRequest> Entries, string? AuditReason = null, string? SessionComment = null, bool UpdateSessionComment = false) : ICommand<AttendanceSheetDto>, ISerializableTransactionalRequest;
 public sealed class CreateTrainingSessionCommandValidator : AbstractValidator<CreateTrainingSessionCommand>
 {
     public CreateTrainingSessionCommandValidator()
@@ -43,7 +43,8 @@ public sealed class SaveAttendanceCommandValidator : AbstractValidator<SaveAtten
     public SaveAttendanceCommandValidator()
     {
         RuleFor(x => x.SessionId).Must(x => !x.IsEmpty);
-        RuleFor(x => x.Entries).NotEmpty().WithErrorCode("ATTENDANCE_NO_ENTRIES");
+        RuleFor(x => x.Entries).NotEmpty().When(x => !x.UpdateSessionComment).WithErrorCode("ATTENDANCE_NO_ENTRIES");
+        RuleFor(x => x.SessionComment).MaximumLength(4000).When(x=>x.UpdateSessionComment);
         RuleFor(x => x.Entries).Must(entries => entries is not null &&
             entries.Select(x => x.EnrollmentId).Distinct().Count() == entries.Count)
             .WithMessage("ATTENDANCE_DUPLICATE_ENROLLMENT")
