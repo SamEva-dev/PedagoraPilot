@@ -160,8 +160,10 @@ public sealed class SessionExecutionHandlers(
             .Join(profiles.Query(false), e => e.LearnerProfileId, p => p.Id, (e,p) => new { e,p })
             .Join(people.Query(false), x => x.p.PersonId, person => person.Id, (x,person) => new { x.e,person })
             .OrderBy(x => x.person.LastName).ThenBy(x => x.person.FirstName).ToListAsync(ct);
-        return rows.Where(x => StudentSessionAccess.IsParticipant(s,x.e))
-            .Select(x => new ExecutionLearnerChoice(x.e.Id.Value, $"{x.person.FirstName} {x.person.LastName}".Trim())).ToArray();
+        // The attendance resolver has already restricted the roster to active enrollments
+        // in this organization, cohort and selected audience. Do not apply student
+        // historical-access dates a second time to the staff execution roster.
+        return rows.Select(x => new ExecutionLearnerChoice(x.e.Id.Value, $"{x.person.FirstName} {x.person.LastName}".Trim())).ToArray();
     }
 
     private async Task<SessionExecutionDto> Detail(TrainingSession s, Cohort c, EnrollmentId? own, CancellationToken ct)
