@@ -28,11 +28,13 @@ public sealed class TrainingSessionsController(IMediator mediator, ICurrentUser 
     [HttpPut("{id:guid}"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
     public Task<TrainingSessionDto> Update(Guid id, UpdateTrainingSessionRequest request, CancellationToken ct) => mediator.Send(new UpdateTrainingSessionCommand(new TrainingSessionId(id), request.Type, request.Modality, request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, request.TrainerAuthGateUserId, request.TrainerDisplayName, request.Location, request.Objective, request.Supports, request.Comments, request.AudienceMode, request.ParticipantEnrollmentIds, request.WorkedCompetencyIds), ct);
     [HttpPost("{id:guid}/cancel"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
-    public Task<TrainingSessionDto> Cancel(Guid id, CancellationToken ct) => mediator.Send(new CancelTrainingSessionCommand(new TrainingSessionId(id)), ct);
+    public Task<TrainingSessionDto> Cancel(Guid id, SessionLifecycleRequest request, CancellationToken ct) => mediator.Send(new CancelTrainingSessionCommand(new TrainingSessionId(id), request.Reason), ct);
     [HttpPost("{id:guid}/start"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
     public Task<TrainingSessionDto> Start(Guid id, CancellationToken ct) => mediator.Send(new StartTrainingSessionCommand(new TrainingSessionId(id)), ct);
     [HttpPost("{id:guid}/complete"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
-    public Task<TrainingSessionDto> Complete(Guid id, CancellationToken ct) => mediator.Send(new CompleteTrainingSessionCommand(new TrainingSessionId(id)), ct);
+    public Task<TrainingSessionDto> Complete(Guid id, SessionLifecycleRequest request, CancellationToken ct) => mediator.Send(new CompleteTrainingSessionCommand(new TrainingSessionId(id), request.Reason), ct);
+    [HttpDelete("{id:guid}/participants/{enrollmentId:guid}"), HasPermission(PedagoraPilotPermissionCodes.Sessions.Manage)]
+    public Task<TrainingSessionDto> ReleaseParticipant(Guid id, Guid enrollmentId, CancellationToken ct) => mediator.Send(new ReleaseSessionParticipantCommand(new TrainingSessionId(id), new EnrollmentId(enrollmentId)), ct);
     [HttpGet("{id:guid}/attendance")]
     public async Task<ActionResult<AttendanceSheetDto>> Attendance(Guid id, CancellationToken ct)
     {

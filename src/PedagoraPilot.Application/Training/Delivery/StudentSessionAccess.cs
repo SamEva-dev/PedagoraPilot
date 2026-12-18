@@ -58,7 +58,7 @@ internal static class StudentSessionAccess
     internal static TrainingSessionDto Redact(TrainingSessionDto dto, EnrollmentId self) =>
         dto with {
             ParticipantEnrollmentIds = dto.ParticipantEnrollmentIds.Where(id => id == self.Value).ToArray(),
-            Comments = null,
+            Comments = null, LifecycleReason = null, HasActivePerformance = false, ActivePerformanceUntilUtc = null,
             ExternalKey = null
         };
 }

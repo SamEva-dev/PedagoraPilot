@@ -3,6 +3,12 @@ namespace PedagoraPilot.Contracts.Training;
 public sealed record ExecutionSessionChoice(Guid Id, Guid CohortId, string Title, string Type, string Status, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc)
 {
     public string? TrainerDisplayName { get; init; }
+    public string? StartedByName { get; init; }
+    public DateTimeOffset? ActualStartedAtUtc { get; init; }
+    public DateTimeOffset? ActualEndedAtUtc { get; init; }
+    public string? EndedByName { get; init; }
+    public string? LifecycleReason { get; init; }
+    public long? OvertimeSeconds { get; init; }
 }
 public sealed record ExecutionLearnerChoice(Guid Id, string Name);
 public sealed record ExecutionCatalogChoice(Guid Id, string Code, string Title);
@@ -24,6 +30,7 @@ public sealed record SessionExecutionDto(ExecutionSessionChoice Session, bool Ca
     IReadOnlyCollection<ExecutionCatalogChoice> Topics, IReadOnlyCollection<SessionPerformanceDto> Performances, DateTimeOffset ServerNowUtc)
 {
     public bool CanOpenAttendance { get; init; }
+    public bool CanEndLifecycle { get; init; }
 }
 public sealed record BeginPerformanceRequest(Guid PerformanceId, Guid? EnrollmentId, string Kind, string Theme, Guid? TopicId, IReadOnlyCollection<Guid>? CompetencyIds);
 public sealed record EndPerformanceRequest(string? Observation);

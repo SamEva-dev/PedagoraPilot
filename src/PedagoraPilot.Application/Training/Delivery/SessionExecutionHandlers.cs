@@ -102,7 +102,10 @@ public sealed class SessionExecutionHandlers(
     }
 
     private static ExecutionSessionChoice Choice(TrainingSession s) => new(s.Id.Value, s.CohortId.Value, s.Title,
-        TrainingDeliveryMapper.ToWire(s.Type), s.Status.ToString().ToLowerInvariant(), s.StartsAtUtc, s.EndsAtUtc) { TrainerDisplayName = s.TrainerDisplayName };
+        TrainingDeliveryMapper.ToWire(s.Type), s.Status.ToString().ToLowerInvariant(), s.StartsAtUtc, s.EndsAtUtc) { TrainerDisplayName = s.TrainerDisplayName, StartedByName = s.ReadLifecycle().StartedByName,
+            ActualStartedAtUtc = s.ReadLifecycle().StartedAtUtc, ActualEndedAtUtc = s.ReadLifecycle().EndedAtUtc,
+            EndedByName = s.ReadLifecycle().EndedByName, LifecycleReason = s.ReadLifecycle().Reason,
+            OvertimeSeconds = s.ReadLifecycle().OvertimeSeconds };
     private static string Level(CompetencyLevel level) => level switch {
         CompetencyLevel.Acquired => "acquired", CompetencyLevel.InProgress => "in_progress", CompetencyLevel.Rework => "rework", _ => "not_assessed"
     };
@@ -123,7 +126,7 @@ public sealed class SessionExecutionHandlers(
             var own = await StudentSessionAccess.EnrollmentsAsync(current, profiles, people, enrollments, ct);
             rows = rows.Where(x => own.Any(e => StudentSessionAccess.IsParticipant(x, e))).ToList();
         }
-        return rows.Where(x => x.Type != TrainingSessionType.Driving || current.HasPermission(PedagoraPilotPermissionCodes.Driving.View)).Select(Choice).ToArray();
+        return rows.Where(x => x.Type != TrainingSessionType.Driving || current.HasPermission(PedagoraPilotPermissionCodes.Driving.View)).Select(s => Self ? Choice(s) with { LifecycleReason = null } : Choice(s)).ToArray();
     }
 
     private async Task<CompetencyDefinition[]> Catalog(TrainingSession s, Cohort c, CancellationToken ct)
@@ -176,11 +179,12 @@ public sealed class SessionExecutionHandlers(
         var topicRows = canManage && s.Type != TrainingSessionType.Driving
             ? await topics.Query(false).Where(x => x.ReferentialVersionId == c.ReferentialVersionId && x.Active)
                 .OrderBy(x=>x.Number).ThenBy(x=>x.Code).ToArrayAsync(ct) : [];
-        return new SessionExecutionDto(Choice(s), canManage, canEvaluate, canStop,
+        return new SessionExecutionDto(own.HasValue ? Choice(s) with { LifecycleReason = null } : Choice(s), canManage, canEvaluate, canStop,
             canManage ? await Roster(s,ct) : [], catalog,
             topicRows.Select(x=>new ExecutionCatalogChoice(x.Id.Value,x.Code,x.Title)).ToArray(),
             performances, DateTimeOffset.UtcNow)
-            { CanOpenAttendance = canManage && SessionExecutionAccess.CanOpenAttendance(s,current) };
+            { CanOpenAttendance = canManage && SessionExecutionAccess.CanOpenAttendance(s,current),
+              CanEndLifecycle = canManage && await SessionExecutionAccess.CanEndLifecycleAsync(s,current,members,organizations,ct) };
     }
 
     public async Task<SessionExecutionDto> Handle(GetSessionExecutionQuery r, CancellationToken ct)
@@ -385,7 +389,7 @@ public sealed class SessionExecutionHandlers(
             .Where(x=>x.OrganizationId==e.OrganizationId && x.CohortId==e.CohortId).ToListAsync(ct);
         return rows.Where(s => (s.Type!=TrainingSessionType.Driving || current.HasPermission(PedagoraPilotPermissionCodes.Driving.View)) &&
                 (!Self || StudentSessionAccess.IsParticipant(s,e)))
-            .SelectMany(s=>s.EffectivePerformances(DateTimeOffset.UtcNow).Where(p=>p.EnrollmentId==e.Id.Value).Select(p=>new LearnerPerformanceHistoryDto(Choice(s),Project(p))))
+            .SelectMany(s=>s.EffectivePerformances(DateTimeOffset.UtcNow).Where(p=>p.EnrollmentId==e.Id.Value).Select(p=>new LearnerPerformanceHistoryDto(Self ? Choice(s) with { LifecycleReason = null } : Choice(s),Project(p))))
             .OrderByDescending(x=>x.Performance.StartedAtUtc).ToArray();
     }
 }

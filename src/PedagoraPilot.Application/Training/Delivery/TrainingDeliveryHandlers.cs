@@ -19,7 +19,13 @@ internal static class TrainingDeliveryMapper
     public static TrainingSessionDto ToDto(TrainingSession entity, int expectedLearners, int presentLearners, IObjectMapper mapper)
     {
         var model = mapper.Map<TrainingSession, TrainingSessionReadModel>(entity);
-        return new TrainingSessionDto(model.Id.Value, model.OrganizationId, model.SiteId, model.CohortId.Value, ToWire(model.Type), ToWire(model.Modality), model.Title, model.StartsAtUtc, model.EndsAtUtc, model.TimeZoneId, model.TrainerAuthGateUserId, model.TrainerDisplayName, model.Location, model.Objective, model.Supports, model.Comments, model.Status.ToString().ToLowerInvariant(), ToWire(model.AudienceMode), entity.Participants.Select(x => x.EnrollmentId.Value).ToArray(), model.PlannedMinutes, expectedLearners, presentLearners, model.ExternalKey, entity.WorkedCompetencyIds);
+        var lifecycle = entity.ReadLifecycle();
+        var active = entity.Status == TrainingSessionStatus.InProgress ? entity.EffectivePerformances(DateTimeOffset.UtcNow).FirstOrDefault(p => p.EndedAtUtc is null) : null;
+        return new TrainingSessionDto(model.Id.Value, model.OrganizationId, model.SiteId, model.CohortId.Value, ToWire(model.Type), ToWire(model.Modality), model.Title, model.StartsAtUtc, model.EndsAtUtc, model.TimeZoneId, model.TrainerAuthGateUserId, model.TrainerDisplayName, model.Location, model.Objective, model.Supports, model.Comments, model.Status.ToString().ToLowerInvariant(), ToWire(model.AudienceMode), entity.Participants.Select(x => x.EnrollmentId.Value).ToArray(), model.PlannedMinutes, expectedLearners, presentLearners, model.ExternalKey, entity.WorkedCompetencyIds) {
+            HasActivePerformance = active is not null,
+            ActivePerformanceUntilUtc = active?.StartedAtUtc + TrainingSession.PerformanceLimit,
+            ActualEndedAtUtc = lifecycle.EndedAtUtc, OvertimeSeconds = lifecycle.OvertimeSeconds, LifecycleReason = lifecycle.Reason
+        };
     }
 
     public static string ToWire(TrainingSessionType value) => value switch
@@ -255,17 +261,20 @@ public sealed class UpdateTrainingSessionCommandHandler(ITrainingSessionReposito
     }
 }
 
-public sealed class CancelTrainingSessionCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, ICurrentUser currentUser, IObjectMapper mapper, IEnrollmentRepository enrollments, ICohortTrainerAssignmentRepository trainerAssignments, IOrganizationMemberRepository memberRoles, IOrganizationRepository organizations) : IRequestHandler<CancelTrainingSessionCommand, TrainingSessionDto>
+public sealed class CancelTrainingSessionCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, ICurrentUser currentUser, IObjectMapper mapper, IEnrollmentRepository enrollments, ICohortTrainerAssignmentRepository trainerAssignments, IOrganizationMemberRepository memberRoles, IOrganizationRepository organizations, IAttendanceSheetRepository attendance) : IRequestHandler<CancelTrainingSessionCommand, TrainingSessionDto>
 {
     public async Task<TrainingSessionDto> Handle(CancelTrainingSessionCommand request, CancellationToken ct)
     {
         var entity = await sessions.GetByIdAsync(request.Id, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SessionNotFound);
         CreateTrainingSessionCommandHandler.EnsureOrganizationScope(entity.OrganizationId, currentUser);
         await TrainingSessionContextualAccess.EnsureAsync(entity, cohorts, offerings, currentUser, manage: true, ct);
-        CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(entity, currentUser);
+        await SessionExecutionAccess.EnsureCanEndLifecycleAsync(entity, currentUser, memberRoles, organizations, ct);
         await CreateTrainingSessionCommandHandler.EnsureTrainerAssignmentAsync(currentUser, memberRoles, trainerAssignments, organizations, entity.OrganizationId, entity.CohortId, ct);
         entity.ExpirePerformances(DateTimeOffset.UtcNow);
-        entity.Cancel();
+        var sheet = await attendance.GetBySessionIdAsync(entity.Id, false, ct);
+        if (sheet?.Entries.Any(x => x.Status != AttendanceStatus.Pending) == true)
+            throw new ConflictApplicationException("SESSION_CANCEL_WITH_HISTORY");
+        entity.RecordEnd(true, request.Reason, currentUser.UserId!.Value, currentUser.DisplayName ?? currentUser.Email ?? currentUser.UserId!.Value.ToString("D"), DateTimeOffset.UtcNow);
         var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(entity.CohortId, ct);
         return TrainingDeliveryMapper.ToDto(entity, expected, 0, mapper);
     }
@@ -289,7 +298,7 @@ public sealed class StartTrainingSessionCommandHandler(ITrainingSessionRepositor
         {
             TrainingSessionScheduleGuard.EnsureStartWindow(entity, DateTimeOffset.UtcNow);
             await TrainingSessionScheduleGuard.EnsureActiveSessionAvailableAsync(sessions, enrollments, entity, ct);
-            entity.Start();
+            entity.RecordStart(currentUser.UserId!.Value, currentUser.DisplayName ?? currentUser.Email ?? currentUser.UserId!.Value.ToString("D"), DateTimeOffset.UtcNow);
         }
         else if (entity.Status != TrainingSessionStatus.InProgress) throw new ConflictApplicationException("SESSION_CANNOT_START");
         var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(entity.CohortId, ct);
@@ -305,16 +314,29 @@ public sealed class CompleteTrainingSessionCommandHandler(ITrainingSessionReposi
         CreateTrainingSessionCommandHandler.EnsureOrganizationScope(entity.OrganizationId, currentUser);
         await TrainingSessionContextualAccess.EnsureAsync(entity, cohorts, offerings, currentUser, manage: true, ct);
         await CreateTrainingSessionCommandHandler.EnsureTrainerAssignmentAsync(currentUser, memberRoles, trainerAssignments, organizations, entity.OrganizationId, entity.CohortId, ct);
-        // Keep the existing lifecycle authorization; extend it only to an actively assigned trainer.
-        try { CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(entity, currentUser); }
-        catch (ForbiddenApplicationException)
-        {
-            await SessionExecutionAccess.EnsureCanExecuteAsync(entity, currentUser, memberRoles, trainerAssignments, ct);
-        }
+        await SessionExecutionAccess.EnsureCanEndLifecycleAsync(entity, currentUser, memberRoles, organizations, ct);
         entity.ExpirePerformances(DateTimeOffset.UtcNow);
-        entity.Complete();
+        if (entity.Status != TrainingSessionStatus.InProgress) throw new ConflictApplicationException("SESSION_CANNOT_COMPLETE");
+        entity.RecordEnd(false, request.Reason, currentUser.UserId!.Value, currentUser.DisplayName ?? currentUser.Email ?? currentUser.UserId!.Value.ToString("D"), DateTimeOffset.UtcNow);
         var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(entity.CohortId, ct);
         return TrainingDeliveryMapper.ToDto(entity, expected, 0, mapper);
+    }
+}
+
+public sealed class ReleaseSessionParticipantCommandHandler(ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings, ICurrentUser currentUser, IObjectMapper mapper, IEnrollmentRepository enrollments, ICohortTrainerAssignmentRepository trainerAssignments, IOrganizationMemberRepository memberRoles, IOrganizationRepository organizations, IAttendanceSheetRepository attendance) : IRequestHandler<ReleaseSessionParticipantCommand, TrainingSessionDto>
+{
+    public async Task<TrainingSessionDto> Handle(ReleaseSessionParticipantCommand request, CancellationToken ct)
+    {
+        var entity = await sessions.GetByIdAsync(request.Id, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SessionNotFound);
+        CreateTrainingSessionCommandHandler.EnsureOrganizationScope(entity.OrganizationId, currentUser);
+        await TrainingSessionContextualAccess.EnsureAsync(entity, cohorts, offerings, currentUser, manage: true, ct);
+        await CreateTrainingSessionCommandHandler.EnsureTrainerAssignmentAsync(currentUser, memberRoles, trainerAssignments, organizations, entity.OrganizationId, entity.CohortId, ct);
+        await SessionExecutionAccess.EnsureCanEndLifecycleAsync(entity, currentUser, memberRoles, organizations, ct);
+        var eligible = await GetAttendanceSheetQueryHandler.ResolveEligibleEnrollmentIdsAsync(entity, enrollments, ct);
+        var sheet = await attendance.GetBySessionIdAsync(entity.Id, true, ct);
+        sheet?.RemovePendingEnrollment(request.EnrollmentId);
+        entity.ReleaseParticipant(request.EnrollmentId, eligible, currentUser.UserId!.Value, currentUser.DisplayName ?? currentUser.Email ?? currentUser.UserId!.Value.ToString("D"), DateTimeOffset.UtcNow);
+        return TrainingDeliveryMapper.ToDto(entity, eligible.Length - 1, sheet?.Entries.Count(x => x.Status is AttendanceStatus.Present or AttendanceStatus.Late) ?? 0, mapper);
     }
 }
 

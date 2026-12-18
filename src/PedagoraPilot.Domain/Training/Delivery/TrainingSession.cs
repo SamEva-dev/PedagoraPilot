@@ -62,6 +62,43 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
     public TrainingSessionStatus Status { get; private set; }
     public SessionAudienceMode AudienceMode { get; private set; }
     public IReadOnlyCollection<TrainingSessionParticipant> Participants => _participants.AsReadOnly();
+    public string LifecycleJson { get; private set; } = "{}";
+    public SessionLifecycle ReadLifecycle() => JsonSerializer.Deserialize<SessionLifecycle>(LifecycleJson) ?? new();
+    private void SaveLifecycle(SessionLifecycle value) => LifecycleJson = JsonSerializer.Serialize(value);
+    public void RecordStart(Guid actor, string name, DateTimeOffset now)
+    {
+        Start();
+        SaveLifecycle(ReadLifecycle() with { StartedAtUtc = now.ToUniversalTime(), StartedBy = actor, StartedByName = name });
+    }
+    public void RecordEnd(bool cancel, string? reason, Guid actor, string name, DateTimeOffset now)
+    {
+        var normalized = NormalizeRequired(reason ?? "", "SESSION_REASON_REQUIRED", 1000);
+        if (reason!.Trim().Length > 1000) throw new DomainException("SESSION_REASON_REQUIRED");
+        if (cancel && Status == TrainingSessionStatus.Cancelled) return;
+        if (cancel && ReadPerformances().Count != 0) throw new DomainException("SESSION_CANCEL_WITH_HISTORY");
+        var wasRunning = Status == TrainingSessionStatus.InProgress;
+        if (cancel) Cancel(); else Complete();
+        var actual = now.ToUniversalTime();
+        SaveLifecycle(ReadLifecycle() with { EndedAtUtc = actual, EndedBy = actor, EndedByName = name,
+            Reason = normalized, OvertimeSeconds = wasRunning ? (long)Math.Max(0, (actual - EndsAtUtc).TotalSeconds) : null });
+    }
+    public void ReleaseParticipant(EnrollmentId enrollment, IReadOnlyCollection<EnrollmentId> eligible, Guid actor, string name, DateTimeOffset now)
+    {
+        if (Status is not (TrainingSessionStatus.Planned or TrainingSessionStatus.InProgress)) throw new DomainException("SESSION_LOCKED");
+        if (!eligible.Contains(enrollment) || eligible.Count <= 1) throw new DomainException("SESSION_PARTICIPANTS_REQUIRED");
+        if (ReadPerformances().Any(p => p.EnrollmentId == enrollment.Value || p.EnrollmentId == null))
+            throw new DomainException("SESSION_PARTICIPANT_HISTORY");
+        if (AudienceMode == SessionAudienceMode.WholeCohort)
+        {
+            AudienceMode = SessionAudienceMode.SelectedEnrollments;
+            SetParticipants(AudienceMode, eligible.Where(x => x != enrollment));
+        }
+        else _participants.RemoveAll(p => p.EnrollmentId == enrollment);
+        var lifecycle = ReadLifecycle();
+        SaveLifecycle(lifecycle with { Releases = (lifecycle.Releases ?? []).Append(new SessionParticipantRelease(enrollment.Value, actor, name, now.ToUniversalTime())).ToArray() });
+        UpdatedAtUtc = DateTime.UtcNow;
+        RaiseDomainEvent(new TrainingSessionUpdatedDomainEvent(Id, OrganizationId, SiteId, CohortId));
+    }
     public string PerformancesJson { get; private set; } = "[]";
     public IReadOnlyCollection<SessionPerformance> ReadPerformances() =>
         JsonSerializer.Deserialize<SessionPerformance[]>(PerformancesJson) ?? [];
@@ -280,3 +317,17 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
         return normalized.Length <= max ? normalized : normalized[..max];
     }
 }
+
+public sealed record SessionLifecycle
+{
+    public DateTimeOffset? StartedAtUtc { get; init; }
+    public Guid? StartedBy { get; init; }
+    public string? StartedByName { get; init; }
+    public DateTimeOffset? EndedAtUtc { get; init; }
+    public Guid? EndedBy { get; init; }
+    public string? EndedByName { get; init; }
+    public string? Reason { get; init; }
+    public long? OvertimeSeconds { get; init; }
+    public SessionParticipantRelease[]? Releases { get; init; }
+}
+public sealed record SessionParticipantRelease(Guid EnrollmentId, Guid ActorId, string ActorName, DateTimeOffset AtUtc);

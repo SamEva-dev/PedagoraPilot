@@ -54,6 +54,15 @@ public sealed class AttendanceSheet : AggregateRoot<AttendanceSheetId>
         return sheet;
     }
 
+    public void RemovePendingEnrollment(EnrollmentId enrollmentId)
+    {
+        var entry = _entries.SingleOrDefault(x => x.EnrollmentId == enrollmentId);
+        if (entry is null) return;
+        if (entry.Status != AttendanceStatus.Pending) throw new DomainException("SESSION_PARTICIPANT_HISTORY");
+        _entries.Remove(entry);
+        MarkRecorded();
+    }
+
     public void SynchronizeEnrollments(IEnumerable<EnrollmentId> enrollmentIds)
     {
         var known = _entries.Select(x => x.EnrollmentId).ToHashSet();

@@ -55,4 +55,47 @@ public sealed class TrainingSessionTests
         var act = () => session.SetWorkedCompetencies([Guid.NewGuid()]);
         act.Should().Throw<DomainException>().Which.ErrorKey.Should().Be("SESSION_LOCKED");
     }
+    [Fact]
+    public void Lifecycle_records_actor_reason_and_overtime_without_changing_planned_slot()
+    {
+        var session = CreateValid();
+        var actor = Guid.NewGuid();
+        var plannedEnd = session.EndsAtUtc;
+        session.RecordStart(actor, "Trainer A", session.StartsAtUtc);
+        var invalid = () => session.RecordEnd(false, "  ", actor, "Trainer A", plannedEnd);
+        invalid.Should().Throw<DomainException>().Which.ErrorKey.Should().Be("SESSION_REASON_REQUIRED");
+        session.RecordEnd(false, "Cours terminé", actor, "Trainer A", plannedEnd.AddMinutes(12));
+        var trace = session.ReadLifecycle();
+        trace.StartedBy.Should().Be(actor);
+        trace.EndedBy.Should().Be(actor);
+        trace.Reason.Should().Be("Cours terminé");
+        trace.OvertimeSeconds.Should().Be(720);
+        session.EndsAtUtc.Should().Be(plannedEnd);
+    }
+
+    [Fact]
+    public void Cancel_missed_session_requires_reason_and_does_not_count_overtime()
+    {
+        var session = CreateValid();
+        var actor = Guid.NewGuid();
+        session.RecordEnd(true, "Annulée", actor, "Direction", session.EndsAtUtc.AddHours(1));
+        session.Status.Should().Be(TrainingSessionStatus.Cancelled);
+        session.ReadLifecycle().Reason.Should().Be("Annulée");
+        session.ReadLifecycle().OvertimeSeconds.Should().BeNull();
+    }
+
+    [Fact]
+    public void Releasing_whole_cohort_participant_preserves_other_reservations()
+    {
+        var session = CreateValid();
+        var one = EnrollmentId.New();
+        var two = EnrollmentId.New();
+        var three = EnrollmentId.New();
+        var actor = Guid.NewGuid();
+        session.ReleaseParticipant(two, [one,two,three], actor, "Trainer", session.StartsAtUtc);
+        session.AudienceMode.Should().Be(SessionAudienceMode.SelectedEnrollments);
+        session.Participants.Select(x=>x.EnrollmentId).Should().BeEquivalentTo(new[]{one,three});
+        session.ReadLifecycle().Releases!.Single().EnrollmentId.Should().Be(two.Value);
+        session.ReadLifecycle().Releases!.Single().ActorId.Should().Be(actor);
+    }
 }

@@ -6,9 +6,10 @@ using PedagoraPilot.Domain.Identifiers;
 namespace PedagoraPilot.Application.Training.Delivery;
 public sealed record CreateTrainingSessionCommand(CohortId CohortId, string Type, string Modality, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string TimeZoneId, string? TrainerAuthGateUserId, string? TrainerDisplayName, string? Location, string? Objective, string? Supports, string? Comments, string AudienceMode, IReadOnlyCollection<Guid>? ParticipantEnrollmentIds, string? ExternalKey, IReadOnlyCollection<Guid>? WorkedCompetencyIds = null) : ICommand<TrainingSessionDto>, ISerializableTransactionalRequest;
 public sealed record UpdateTrainingSessionCommand(TrainingSessionId Id, string Type, string Modality, string Title, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, string TimeZoneId, string? TrainerAuthGateUserId, string? TrainerDisplayName, string? Location, string? Objective, string? Supports, string? Comments, string AudienceMode, IReadOnlyCollection<Guid>? ParticipantEnrollmentIds, IReadOnlyCollection<Guid>? WorkedCompetencyIds = null) : ICommand<TrainingSessionDto>, ISerializableTransactionalRequest;
-public sealed record CancelTrainingSessionCommand(TrainingSessionId Id) : ICommand<TrainingSessionDto>;
+public sealed record CancelTrainingSessionCommand(TrainingSessionId Id, string? Reason = null) : ICommand<TrainingSessionDto>, ISerializableTransactionalRequest;
 public sealed record StartTrainingSessionCommand(TrainingSessionId Id) : ICommand<TrainingSessionDto>, ISerializableTransactionalRequest;
-public sealed record CompleteTrainingSessionCommand(TrainingSessionId Id) : ICommand<TrainingSessionDto>;
+public sealed record CompleteTrainingSessionCommand(TrainingSessionId Id, string? Reason = null) : ICommand<TrainingSessionDto>, ISerializableTransactionalRequest;
+public sealed record ReleaseSessionParticipantCommand(TrainingSessionId Id, EnrollmentId EnrollmentId) : ICommand<TrainingSessionDto>, ISerializableTransactionalRequest;
 public sealed record SaveAttendanceCommand(TrainingSessionId SessionId, IReadOnlyCollection<AttendanceEntryUpdateRequest> Entries, string? AuditReason = null, string? SessionComment = null, bool UpdateSessionComment = false) : ICommand<AttendanceSheetDto>, ISerializableTransactionalRequest;
 public sealed class CreateTrainingSessionCommandValidator : AbstractValidator<CreateTrainingSessionCommand>
 {
