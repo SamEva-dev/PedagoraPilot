@@ -272,8 +272,13 @@ public sealed class StartTrainingSessionCommandHandler(ITrainingSessionRepositor
         var entity = await sessions.GetByIdAsync(request.Id, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SessionNotFound);
         CreateTrainingSessionCommandHandler.EnsureOrganizationScope(entity.OrganizationId, currentUser);
         await TrainingSessionContextualAccess.EnsureAsync(entity, cohorts, offerings, currentUser, manage: true, ct);
-        CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(entity, currentUser);
         await CreateTrainingSessionCommandHandler.EnsureTrainerAssignmentAsync(currentUser, memberRoles, trainerAssignments, organizations, entity.OrganizationId, entity.CohortId, ct);
+        // Keep the existing lifecycle authorization; extend it only to an actively assigned trainer.
+        try { CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(entity, currentUser); }
+        catch (ForbiddenApplicationException)
+        {
+            await SessionExecutionAccess.EnsureCanExecuteAsync(entity, currentUser, memberRoles, trainerAssignments, ct);
+        }
         if (entity.Status == TrainingSessionStatus.Planned) entity.Start();
         else if (entity.Status != TrainingSessionStatus.InProgress) throw new ConflictApplicationException("SESSION_CANNOT_START");
         var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(entity.CohortId, ct);
@@ -288,8 +293,13 @@ public sealed class CompleteTrainingSessionCommandHandler(ITrainingSessionReposi
         var entity = await sessions.GetByIdAsync(request.Id, true, ct) ?? throw new NotFoundApplicationException(ErrorKeys.SessionNotFound);
         CreateTrainingSessionCommandHandler.EnsureOrganizationScope(entity.OrganizationId, currentUser);
         await TrainingSessionContextualAccess.EnsureAsync(entity, cohorts, offerings, currentUser, manage: true, ct);
-        CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(entity, currentUser);
         await CreateTrainingSessionCommandHandler.EnsureTrainerAssignmentAsync(currentUser, memberRoles, trainerAssignments, organizations, entity.OrganizationId, entity.CohortId, ct);
+        // Keep the existing lifecycle authorization; extend it only to an actively assigned trainer.
+        try { CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(entity, currentUser); }
+        catch (ForbiddenApplicationException)
+        {
+            await SessionExecutionAccess.EnsureCanExecuteAsync(entity, currentUser, memberRoles, trainerAssignments, ct);
+        }
         entity.Complete();
         var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(entity.CohortId, ct);
         return TrainingDeliveryMapper.ToDto(entity, expected, 0, mapper);

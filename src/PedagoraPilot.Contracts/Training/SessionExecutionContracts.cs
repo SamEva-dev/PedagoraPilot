@@ -9,7 +9,10 @@ public sealed record SessionPerformanceDto(Guid Id, Guid? EnrollmentId, string P
     DateTimeOffset StartedAtUtc, DateTimeOffset? EndedAtUtc, string? Observation, IReadOnlyCollection<ExecutionAssessmentDto> Assessments);
 public sealed record SessionExecutionDto(ExecutionSessionChoice Session, bool CanManage, bool CanEvaluate, bool CanStop,
     IReadOnlyCollection<ExecutionLearnerChoice> Learners, IReadOnlyCollection<ExecutionCatalogChoice> Competencies,
-    IReadOnlyCollection<ExecutionCatalogChoice> Topics, IReadOnlyCollection<SessionPerformanceDto> Performances, DateTimeOffset ServerNowUtc);
+    IReadOnlyCollection<ExecutionCatalogChoice> Topics, IReadOnlyCollection<SessionPerformanceDto> Performances, DateTimeOffset ServerNowUtc)
+{
+    public bool CanOpenAttendance { get; init; }
+}
 public sealed record BeginPerformanceRequest(Guid PerformanceId, Guid? EnrollmentId, string Kind, string Theme, Guid? TopicId, IReadOnlyCollection<Guid>? CompetencyIds);
 public sealed record EndPerformanceRequest(string? Observation);
 public sealed record AssessPerformanceRequest(Guid AssessmentId, Guid CompetencyId, string Level, string? Comment);

@@ -21,7 +21,7 @@ public sealed record EndSessionPerformanceCommand(TrainingSessionId SessionId, G
 public sealed record AssessSessionPerformanceCommand(TrainingSessionId SessionId, Guid PerformanceId, AssessPerformanceRequest Request) : ICommand<SessionExecutionDto>;
 public sealed record GetLearnerPerformanceHistoryQuery(EnrollmentId EnrollmentId) : IQuery<IReadOnlyCollection<LearnerPerformanceHistoryDto>>;
 
-// Separate scoped read surface: peer trainers see the execution of their assigned cohort
+// Separate scoped execution surface: active cohort trainers may operate a session
 // without acquiring the right to edit another trainer's scheduled session.
 public sealed class SessionExecutionHandlers(
     ITrainingSessionRepository sessions, ICohortRepository cohorts, IProgramOfferingRepository offerings,
@@ -84,16 +84,10 @@ public sealed class SessionExecutionHandlers(
                 if (organization is null || !organization.EnabledModules.Contains("driving", StringComparer.OrdinalIgnoreCase)) return false;
             }
         }
-        // The schedule owner remains the writer; an assigned peer can read but cannot
-        // change another trainer's execution without the explicit assignment grant.
-        if (!current.HasPermission(PedagoraPilotPermissionCodes.Sessions.AssignTrainer) &&
-            !string.IsNullOrWhiteSpace(session.TrainerAuthGateUserId) &&
-            !string.Equals(session.TrainerAuthGateUserId, current.UserId.Value.ToString("D"), StringComparison.OrdinalIgnoreCase))
-            return false;
         try
         {
             await ContextualScope.EnsureCanManageCohortAsync(current, cohort, offerings, ct);
-            CreateTrainingSessionCommandHandler.EnsureTrainerCanManage(session, current);
+            await SessionExecutionAccess.EnsureCanExecuteAsync(session, current, members, assignments, ct);
             return true;
         }
         catch (ForbiddenApplicationException) { return false; }
@@ -170,7 +164,7 @@ public sealed class SessionExecutionHandlers(
     {
         var canManage = await CanManage(s,c,ct);
         // Stop an already running timer even if the driving module was disabled meanwhile.
-        var canStop = await CanManage(s,c,ct,requireEnabledModule:false);
+        var canStop = canManage || await CanManage(s,c,ct,requireEnabledModule:false);
         var canEvaluate = canManage && current.HasPermission(PedagoraPilotPermissionCodes.Skills.Evaluate);
         var performances = s.ReadPerformances().Where(p => !own.HasValue || p.EnrollmentId == own.Value.Value ||
             p.Kind == "lecture" && p.EnrollmentId is null).Select(p => own.HasValue && p.EnrollmentId is null ? Project(p) with { Observation = null } : Project(p)).ToArray();
@@ -181,7 +175,8 @@ public sealed class SessionExecutionHandlers(
         return new SessionExecutionDto(Choice(s), canManage, canEvaluate, canStop,
             canManage ? await Roster(s,ct) : [], catalog,
             topicRows.Select(x=>new ExecutionCatalogChoice(x.Id.Value,x.Code,x.Title)).ToArray(),
-            performances, DateTimeOffset.UtcNow);
+            performances, DateTimeOffset.UtcNow)
+            { CanOpenAttendance = canManage && SessionExecutionAccess.CanOpenAttendance(s,current) };
     }
 
     public async Task<SessionExecutionDto> Handle(GetSessionExecutionQuery r, CancellationToken ct)
