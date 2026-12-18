@@ -93,7 +93,8 @@ public sealed class CreateTrainingSessionCommandHandler(ICohortRepository cohort
         var participantIds = (request.ParticipantEnrollmentIds ?? Array.Empty<Guid>()).Select(x => new EnrollmentId(x)).ToArray();
         await ValidateParticipantsAsync(cohort.Id, audienceMode, participantIds, enrollments, ct);
         var trainer = await VerifiedTrainerAsync(currentUser, request.TrainerAuthGateUserId, request.TrainerDisplayName, members, cohort.OrganizationId, PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Sessions.AssignTrainer, ct);
-        await TrainingSessionScheduleGuard.EnsureCohortAvailableAsync(sessions, cohort.OrganizationId, cohort.Id, request.StartsAtUtc, request.EndsAtUtc, null, ct);
+        TrainingSessionScheduleGuard.EnsureCreationWindow(request.StartsAtUtc, request.EndsAtUtc, DateTimeOffset.UtcNow);
+        await TrainingSessionScheduleGuard.EnsureParticipantsAvailableAsync(sessions, enrollments, cohort.OrganizationId, cohort.Id, audienceMode, participantIds, request.StartsAtUtc, request.EndsAtUtc, null, ct);
         await TrainingSessionScheduleGuard.EnsureTrainerAvailableAsync(sessions, cohort.OrganizationId, trainer.Id, request.StartsAtUtc, request.EndsAtUtc, null, ct);
         var entity = TrainingSession.Create(cohort.OrganizationId, cohort.SiteId, cohort.Id, TrainingDeliveryMapper.ParseType(request.Type), TrainingDeliveryMapper.ParseModality(request.Modality), request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, trainer.Id, trainer.Name, request.Location, request.Objective, request.Supports, request.Comments, audienceMode, participantIds, request.ExternalKey);
         await ValidateWorkedCompetenciesAsync(cohort.ReferentialVersionId, request.WorkedCompetencyIds, competencyDefinitions, ct);
@@ -238,7 +239,9 @@ public sealed class UpdateTrainingSessionCommandHandler(ITrainingSessionReposito
         var participantIds = (request.ParticipantEnrollmentIds ?? Array.Empty<Guid>()).Select(x => new EnrollmentId(x)).ToArray();
         await CreateTrainingSessionCommandHandler.ValidateParticipantsAsync(entity.CohortId, audienceMode, participantIds, enrollments, ct);
         var trainer = await CreateTrainingSessionCommandHandler.VerifiedTrainerAsync(currentUser, request.TrainerAuthGateUserId, request.TrainerDisplayName, members, entity.OrganizationId, PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Sessions.AssignTrainer, ct);
-        await TrainingSessionScheduleGuard.EnsureCohortAvailableAsync(sessions, entity.OrganizationId, entity.CohortId, request.StartsAtUtc, request.EndsAtUtc, entity.Id, ct);
+        if (request.StartsAtUtc != entity.StartsAtUtc || request.EndsAtUtc != entity.EndsAtUtc)
+            TrainingSessionScheduleGuard.EnsureCreationWindow(request.StartsAtUtc, request.EndsAtUtc, DateTimeOffset.UtcNow);
+        await TrainingSessionScheduleGuard.EnsureParticipantsAvailableAsync(sessions, enrollments, entity.OrganizationId, entity.CohortId, audienceMode, participantIds, request.StartsAtUtc, request.EndsAtUtc, entity.Id, ct);
         await TrainingSessionScheduleGuard.EnsureTrainerAvailableAsync(sessions, entity.OrganizationId, trainer.Id, request.StartsAtUtc, request.EndsAtUtc, entity.Id, ct);
         if (request.WorkedCompetencyIds is not null)
         {
@@ -282,7 +285,12 @@ public sealed class StartTrainingSessionCommandHandler(ITrainingSessionRepositor
         {
             await SessionExecutionAccess.EnsureCanExecuteAsync(entity, currentUser, memberRoles, trainerAssignments, ct);
         }
-        if (entity.Status == TrainingSessionStatus.Planned) entity.Start();
+        if (entity.Status == TrainingSessionStatus.Planned)
+        {
+            TrainingSessionScheduleGuard.EnsureStartWindow(entity, DateTimeOffset.UtcNow);
+            await TrainingSessionScheduleGuard.EnsureActiveSessionAvailableAsync(sessions, enrollments, entity, ct);
+            entity.Start();
+        }
         else if (entity.Status != TrainingSessionStatus.InProgress) throw new ConflictApplicationException("SESSION_CANNOT_START");
         var expected = entity.AudienceMode == SessionAudienceMode.SelectedEnrollments ? entity.Participants.Count : await enrollments.CountActiveByCohortAsync(entity.CohortId, ct);
         return TrainingDeliveryMapper.ToDto(entity, expected, 0, mapper);

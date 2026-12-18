@@ -17,7 +17,7 @@ namespace PedagoraPilot.Application.Training.Delivery;
 
 public sealed record ListExecutionSessionsQuery(CohortId CohortId) : IQuery<IReadOnlyCollection<ExecutionSessionChoice>>;
 public sealed record GetSessionExecutionQuery(TrainingSessionId SessionId) : IQuery<SessionExecutionDto>;
-public sealed record BeginSessionPerformanceCommand(TrainingSessionId SessionId, BeginPerformanceRequest Request) : ICommand<SessionExecutionDto>;
+public sealed record BeginSessionPerformanceCommand(TrainingSessionId SessionId, BeginPerformanceRequest Request) : ICommand<SessionExecutionDto>, ISerializableTransactionalRequest;
 public sealed record EndSessionPerformanceCommand(TrainingSessionId SessionId, Guid PerformanceId, EndPerformanceRequest Request) : ICommand<SessionExecutionDto>, ISerializableTransactionalRequest;
 public sealed record AssessSessionPerformanceCommand(TrainingSessionId SessionId, Guid PerformanceId, AssessPerformanceRequest Request) : ICommand<SessionExecutionDto>, ISerializableTransactionalRequest;
 public sealed record GetLearnerPerformanceHistoryQuery(EnrollmentId EnrollmentId) : IQuery<IReadOnlyCollection<LearnerPerformanceHistoryDto>>;
@@ -219,9 +219,12 @@ public sealed class SessionExecutionHandlers(
                 throw new ConflictApplicationException("PERFORMANCE_TOPIC_INVALID");
             topicTitle = topic.Title;
         }
+        var now = DateTimeOffset.UtcNow;
+        TrainingSessionScheduleGuard.EnsureStartWindow(s, now);
+        await TrainingSessionScheduleGuard.EnsurePerformanceAvailableAsync(sessions, enrollments, s, request.EnrollmentId, actor, now, ct);
         s.BeginPerformance(request.PerformanceId, request.EnrollmentId, performer, request.Kind, request.Theme,
             request.TopicId, topicTitle, selected.Select(x=>new PerformanceCompetency(x.Id.Value,x.Code,x.Title)).ToArray(),
-            actor, actorName, DateTimeOffset.UtcNow);
+            actor, actorName, now);
         return await Detail(s,c,null,ct);
     }
 
