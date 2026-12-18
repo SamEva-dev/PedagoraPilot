@@ -171,7 +171,9 @@ public sealed class SessionExecutionHandlers(
     {
         var canManage = await CanManage(s,c,ct);
         // Stop an already running timer even if the driving module was disabled meanwhile.
-        var canStop = canManage || await CanManage(s,c,ct,requireEnabledModule:false);
+        var running = s.EffectivePerformances(DateTimeOffset.UtcNow).FirstOrDefault(p => p.EndedAtUtc is null);
+        var canStop = running is not null && running.StartedBy == current.UserId &&
+            (canManage || await CanManage(s,c,ct,requireEnabledModule:false));
         var canEvaluate = canManage && current.HasPermission(PedagoraPilotPermissionCodes.Skills.Evaluate);
         var performances = s.EffectivePerformances(DateTimeOffset.UtcNow).Where(p => !own.HasValue || p.EnrollmentId == own.Value.Value ||
             p.Kind == "lecture" && p.EnrollmentId is null).Select(p => own.HasValue && p.EnrollmentId is null ? Project(p) with { Observation = null } : Project(p)).ToArray();
@@ -225,7 +227,11 @@ public sealed class SessionExecutionHandlers(
         }
         var now = DateTimeOffset.UtcNow;
         TrainingSessionScheduleGuard.EnsureStartWindow(s, now);
-        await TrainingSessionScheduleGuard.EnsurePerformanceAvailableAsync(sessions, enrollments, s, request.EnrollmentId, actor, now, ct);
+        if (s.Status == TrainingSessionStatus.Planned)
+            await TrainingSessionScheduleGuard.EnsureActiveSessionAvailableAsync(sessions, enrollments, s, ct, current.HasPermission(PedagoraPilotPermissionCodes.Driving.View));
+        await TrainingSessionScheduleGuard.EnsurePerformanceAvailableAsync(sessions, enrollments, s, request.EnrollmentId, actor, now, ct, current.HasPermission(PedagoraPilotPermissionCodes.Driving.View));
+        // Both lifecycle and timer changes commit in the same serializable command.
+        if (s.Status == TrainingSessionStatus.Planned) s.RecordStart(actor, actorName, now);
         s.BeginPerformance(request.PerformanceId, request.EnrollmentId, performer, request.Kind, request.Theme,
             request.TopicId, topicTitle, selected.Select(x=>new PerformanceCompetency(x.Id.Value,x.Code,x.Title)).ToArray(),
             actor, actorName, now);
@@ -300,9 +306,13 @@ public sealed class SessionExecutionHandlers(
     {
         var (s,c,_) = await Load(r.SessionId,true,ct);
         await EnsureManage(s,c,ct,requireEnabledModule:false);
-        var alreadyEnded = s.ReadPerformances().SingleOrDefault(p=>p.Id==r.PerformanceId)?.EndedAtUtc.HasValue == true;
+        var performance = s.ReadPerformances().SingleOrDefault(p=>p.Id==r.PerformanceId)
+            ?? throw new NotFoundApplicationException("PERFORMANCE_NOT_FOUND");
+        if (performance.StartedBy != current.UserId)
+            throw new ForbiddenApplicationException("PERFORMANCE_STOP_OWNER_ONLY");
+        var alreadyEnded = performance.EndedAtUtc.HasValue;
         s.EndPerformance(r.PerformanceId,current.UserId!.Value,DateTimeOffset.UtcNow,r.Request.Observation,
-            current.DisplayName ?? current.Email ?? current.UserId.Value.ToString("D"));
+            current.DisplayName ?? current.Email ?? current.UserId!.Value.ToString("D"));
         if (!alreadyEnded)
             await SynchronizePresentation(s,s.ReadPerformances().Single(p=>p.Id==r.PerformanceId),r,ct);
         return await Detail(s,c,null,ct);

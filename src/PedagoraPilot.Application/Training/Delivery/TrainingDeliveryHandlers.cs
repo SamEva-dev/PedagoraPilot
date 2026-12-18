@@ -100,7 +100,7 @@ public sealed class CreateTrainingSessionCommandHandler(ICohortRepository cohort
         await ValidateParticipantsAsync(cohort.Id, audienceMode, participantIds, enrollments, ct);
         var trainer = await VerifiedTrainerAsync(currentUser, request.TrainerAuthGateUserId, request.TrainerDisplayName, members, cohort.OrganizationId, PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Sessions.AssignTrainer, ct);
         TrainingSessionScheduleGuard.EnsureCreationWindow(request.StartsAtUtc, request.EndsAtUtc, DateTimeOffset.UtcNow);
-        await TrainingSessionScheduleGuard.EnsureParticipantsAvailableAsync(sessions, enrollments, cohort.OrganizationId, cohort.Id, audienceMode, participantIds, request.StartsAtUtc, request.EndsAtUtc, null, ct);
+        await TrainingSessionScheduleGuard.EnsureParticipantsAvailableAsync(sessions, enrollments, cohort.OrganizationId, cohort.Id, audienceMode, participantIds, request.StartsAtUtc, request.EndsAtUtc, null, ct, currentUser.HasPermission(PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Driving.View));
         await TrainingSessionScheduleGuard.EnsureTrainerAvailableAsync(sessions, cohort.OrganizationId, trainer.Id, request.StartsAtUtc, request.EndsAtUtc, null, ct);
         var entity = TrainingSession.Create(cohort.OrganizationId, cohort.SiteId, cohort.Id, TrainingDeliveryMapper.ParseType(request.Type), TrainingDeliveryMapper.ParseModality(request.Modality), request.Title, request.StartsAtUtc, request.EndsAtUtc, request.TimeZoneId, trainer.Id, trainer.Name, request.Location, request.Objective, request.Supports, request.Comments, audienceMode, participantIds, request.ExternalKey);
         await ValidateWorkedCompetenciesAsync(cohort.ReferentialVersionId, request.WorkedCompetencyIds, competencyDefinitions, ct);
@@ -247,7 +247,7 @@ public sealed class UpdateTrainingSessionCommandHandler(ITrainingSessionReposito
         var trainer = await CreateTrainingSessionCommandHandler.VerifiedTrainerAsync(currentUser, request.TrainerAuthGateUserId, request.TrainerDisplayName, members, entity.OrganizationId, PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Sessions.AssignTrainer, ct);
         if (request.StartsAtUtc != entity.StartsAtUtc || request.EndsAtUtc != entity.EndsAtUtc)
             TrainingSessionScheduleGuard.EnsureCreationWindow(request.StartsAtUtc, request.EndsAtUtc, DateTimeOffset.UtcNow);
-        await TrainingSessionScheduleGuard.EnsureParticipantsAvailableAsync(sessions, enrollments, entity.OrganizationId, entity.CohortId, audienceMode, participantIds, request.StartsAtUtc, request.EndsAtUtc, entity.Id, ct);
+        await TrainingSessionScheduleGuard.EnsureParticipantsAvailableAsync(sessions, enrollments, entity.OrganizationId, entity.CohortId, audienceMode, participantIds, request.StartsAtUtc, request.EndsAtUtc, entity.Id, ct, currentUser.HasPermission(PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Driving.View));
         await TrainingSessionScheduleGuard.EnsureTrainerAvailableAsync(sessions, entity.OrganizationId, trainer.Id, request.StartsAtUtc, request.EndsAtUtc, entity.Id, ct);
         if (request.WorkedCompetencyIds is not null)
         {
@@ -297,7 +297,7 @@ public sealed class StartTrainingSessionCommandHandler(ITrainingSessionRepositor
         if (entity.Status == TrainingSessionStatus.Planned)
         {
             TrainingSessionScheduleGuard.EnsureStartWindow(entity, DateTimeOffset.UtcNow);
-            await TrainingSessionScheduleGuard.EnsureActiveSessionAvailableAsync(sessions, enrollments, entity, ct);
+            await TrainingSessionScheduleGuard.EnsureActiveSessionAvailableAsync(sessions, enrollments, entity, ct, currentUser.HasPermission(PedagoraPilot.Security.Contracts.PedagoraPilotPermissionCodes.Driving.View));
             entity.RecordStart(currentUser.UserId!.Value, currentUser.DisplayName ?? currentUser.Email ?? currentUser.UserId!.Value.ToString("D"), DateTimeOffset.UtcNow);
         }
         else if (entity.Status != TrainingSessionStatus.InProgress) throw new ConflictApplicationException("SESSION_CANNOT_START");

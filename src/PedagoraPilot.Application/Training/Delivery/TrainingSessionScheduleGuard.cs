@@ -74,10 +74,41 @@ public static class TrainingSessionScheduleGuard
     private static HashSet<LearnerProfileId> Audience(LearnerReservation[] learners, TrainingSession session)
         => Audience(learners, session.CohortId, session.AudienceMode, session.Participants.Select(p => p.EnrollmentId));
 
+    // Only disclose reservations for the requested audience, never the other session's roster.
+    // Other cohorts (or a driving session without Driving.View) disclose availability/time only.
+    private static object[] ConflictDetails(LearnerReservation[] learners, CohortId cohort,
+        HashSet<LearnerProfileId> requested, IEnumerable<(TrainingSession Session, HashSet<LearnerProfileId> Audience)> others,
+        bool canViewDriving, IEnumerable<EnrollmentId>? requestedEnrollments)
+    {
+        var selectedIds = requestedEnrollments?.ToHashSet();
+        return others.SelectMany(other => learners
+            .Where(e => e.Active && e.CohortId == cohort && (selectedIds is null || selectedIds.Contains(e.EnrollmentId)) && requested.Contains(e.LearnerId) && other.Audience.Contains(e.LearnerId))
+            .Select(e =>
+            {
+                var visible = other.Session.CohortId == cohort &&
+                    (other.Session.Type != TrainingSessionType.Driving || canViewDriving);
+                return new {
+                    enrollmentId = e.EnrollmentId.Value,
+                    title = visible ? other.Session.Title : null,
+                    trainerName = visible ? other.Session.TrainerDisplayName : null,
+                    startsAtUtc = other.Session.StartsAtUtc, endsAtUtc = other.Session.EndsAtUtc,
+                    status = other.Session.Status.ToString().ToLowerInvariant(),
+                    type = visible ? TrainingDeliveryMapper.ToWire(other.Session.Type) : null
+                };
+            })).Distinct().Cast<object>().ToArray();
+    }
+
+    private static void ThrowLearnerConflict(string code, object[] conflicts)
+    {
+        throw new ConflictApplicationException(code) {
+            Parameters = new Dictionary<string, object?> { ["reservations"] = conflicts }
+        };
+    }
+
     public static async Task EnsureParticipantsAvailableAsync(
         ITrainingSessionRepository sessions, IEnrollmentRepository enrollments, Guid organizationId,
         CohortId cohortId, SessionAudienceMode mode, IReadOnlyCollection<EnrollmentId> selected,
-        DateTimeOffset start, DateTimeOffset end, TrainingSessionId? excludedSessionId, CancellationToken ct)
+        DateTimeOffset start, DateTimeOffset end, TrainingSessionId? excludedSessionId, CancellationToken ct, bool canViewDriving = false)
     {
         if (end <= start) return;
         var startUtc = start.ToUniversalTime();
@@ -92,7 +123,9 @@ public static class TrainingSessionScheduleGuard
             candidates.Select(s => s.CohortId).Append(cohortId).Distinct().ToArray(), ct);
         var requested = Audience(learners, cohortId, mode, selected);
         if (candidates.Any(other => requested.Overlaps(Audience(learners, other))))
-            throw new ConflictApplicationException("SESSION_LEARNER_SCHEDULE_CONFLICT");
+            ThrowLearnerConflict("SESSION_LEARNER_SCHEDULE_CONFLICT", ConflictDetails(learners, cohortId, requested,
+                candidates.Select(other => (other, Audience(learners, other))), canViewDriving,
+                mode == SessionAudienceMode.SelectedEnrollments ? selected : null));
     }
 
     private static Task<TrainingSession[]> ActiveOthers(ITrainingSessionRepository sessions, TrainingSession current, CancellationToken ct)
@@ -102,7 +135,7 @@ public static class TrainingSessionScheduleGuard
 
     // Re-check at start, including a session that overran its scheduled end.
     public static async Task EnsureActiveSessionAvailableAsync(ITrainingSessionRepository sessions,
-        IEnrollmentRepository enrollments, TrainingSession current, CancellationToken ct)
+        IEnrollmentRepository enrollments, TrainingSession current, CancellationToken ct, bool canViewDriving = false)
     {
         var others = await ActiveOthers(sessions, current, ct);
         if (!string.IsNullOrWhiteSpace(current.TrainerAuthGateUserId) && others.Any(s =>
@@ -113,7 +146,9 @@ public static class TrainingSessionScheduleGuard
             others.Select(s => s.CohortId).Append(current.CohortId).Distinct().ToArray(), ct);
         var requested = Audience(learners, current);
         if (others.Any(other => requested.Overlaps(Audience(learners, other))))
-            throw new ConflictApplicationException("SESSION_LEARNER_SCHEDULE_CONFLICT");
+            ThrowLearnerConflict("SESSION_LEARNER_SCHEDULE_CONFLICT", ConflictDetails(learners, current.CohortId, requested,
+                others.Select(other => (other, Audience(learners, other))), canViewDriving,
+                current.AudienceMode == SessionAudienceMode.SelectedEnrollments ? current.Participants.Select(p => p.EnrollmentId) : null));
     }
 
     private static HashSet<LearnerProfileId> PerformanceAudience(LearnerReservation[] learners,
@@ -127,7 +162,7 @@ public static class TrainingSessionScheduleGuard
     // The calling command must be SERIALIZABLE, so two concurrent transactions cannot both win.
     public static async Task EnsurePerformanceAvailableAsync(ITrainingSessionRepository sessions,
         IEnrollmentRepository enrollments, TrainingSession current, Guid? enrollmentId, Guid actor,
-        DateTimeOffset now, CancellationToken ct)
+        DateTimeOffset now, CancellationToken ct, bool canViewDriving = false)
     {
         var others = await ActiveOthers(sessions, current, ct);
         var running = others.SelectMany(s => s.EffectivePerformances(now)
@@ -143,6 +178,9 @@ public static class TrainingSessionScheduleGuard
             running.Select(x => x.Session.CohortId).Append(current.CohortId).Distinct().ToArray(), ct);
         var requested = PerformanceAudience(learners, current, enrollmentId);
         if (running.Any(x => requested.Overlaps(PerformanceAudience(learners, x.Session, x.Performance.EnrollmentId))))
-            throw new ConflictApplicationException("PERFORMANCE_LEARNER_BUSY");
+            ThrowLearnerConflict("PERFORMANCE_LEARNER_BUSY", ConflictDetails(learners, current.CohortId, requested,
+                running.Select(x => (x.Session, PerformanceAudience(learners, x.Session, x.Performance.EnrollmentId))), canViewDriving,
+                enrollmentId.HasValue ? new[] { new EnrollmentId(enrollmentId.Value) } :
+                current.AudienceMode == SessionAudienceMode.SelectedEnrollments ? current.Participants.Select(p => p.EnrollmentId) : null));
     }
 }

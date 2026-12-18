@@ -155,6 +155,7 @@ public sealed class TrainingSession : AggregateRoot<TrainingSessionId>
         var index = Array.FindIndex(rows, x => x.Id == id);
         if (index < 0) throw new DomainException("PERFORMANCE_NOT_FOUND");
         var row = rows[index];
+        if (row.StartedBy != actorId) throw new DomainException("PERFORMANCE_STOP_OWNER_ONLY");
         if (row.EndedAtUtc.HasValue) return;
         if (Status != TrainingSessionStatus.InProgress || now < row.StartedAtUtc || actorId == Guid.Empty)
             throw new DomainException("PERFORMANCE_INVALID");

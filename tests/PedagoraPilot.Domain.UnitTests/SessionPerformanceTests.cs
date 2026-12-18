@@ -103,11 +103,15 @@ public sealed class SessionPerformanceTests
         var s=NewSession();s.Start();
         var actor=Guid.NewGuid();var stopper=Guid.NewGuid();var p=Guid.NewGuid();
         Begin(s,p,Guid.NewGuid(),actor,Competencies(),Now);
-        s.EndPerformance(p,stopper,Now.AddMinutes(25),"Observation","Second formateur");
+        var refused = Assert.Throws<DomainException>(() =>
+            s.EndPerformance(p,stopper,Now.AddMinutes(25),"Observation","Second formateur"));
+        Assert.Equal("PERFORMANCE_STOP_OWNER_ONLY",refused.ErrorKey);
+        Assert.Null(s.ReadPerformances().Single().EndedAtUtc);
+        s.EndPerformance(p,actor,Now.AddMinutes(25),"Observation","Formateur");
         var row=s.ReadPerformances().Single();
         Assert.Equal(actor,row.StartedBy);
-        Assert.Equal<Guid?>(stopper,row.EndedBy);
-        Assert.Equal("Second formateur",row.EndedByName);
+        Assert.Equal<Guid?>(actor,row.EndedBy);
+        Assert.Equal("Formateur",row.EndedByName);
         Assert.False(row.EndedAutomatically);
     }
 }
