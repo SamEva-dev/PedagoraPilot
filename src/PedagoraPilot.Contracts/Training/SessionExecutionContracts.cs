@@ -2,6 +2,7 @@ namespace PedagoraPilot.Contracts.Training;
 
 public sealed record ExecutionSessionChoice(Guid Id, Guid CohortId, string Title, string Type, string Status, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc)
 {
+    public bool? HasActivePerformance { get; init; }
     public string? TrainerDisplayName { get; init; }
     public string? StartedByName { get; init; }
     public DateTimeOffset? ActualStartedAtUtc { get; init; }

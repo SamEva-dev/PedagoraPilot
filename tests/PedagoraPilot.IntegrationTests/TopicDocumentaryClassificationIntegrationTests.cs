@@ -12,6 +12,7 @@ using PedagoraPilot.Domain.Organizations;
 using PedagoraPilot.Domain.Training;
 using PedagoraPilot.Infrastructure.Persistence.Repositories;
 using Xunit;
+using PedagoraPilot.Security.Contracts;
 
 namespace PedagoraPilot.IntegrationTests;
 
@@ -104,8 +105,19 @@ public sealed class TopicDocumentaryClassificationIntegrationTests(PostgresFixtu
         Assert.Equal(before, prepared.DocumentaryClassification);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
-        var evaluator = new UpdateTopicProgressCommandHandler(enrollments, cohorts, offerings, topicRepository, progress, mapper, owner, classifier);
-        var validated = await evaluator.Handle(new(enrollment.Id, theme.Id, "validated", null, new DateOnly(2026,3,1), 20, null, null, null, null, null, []), ct);
+        UpdateTopicProgressCommandHandler Evaluator(ICurrentUser user) => new(enrollments, cohorts, offerings, topicRepository, progress, mapper, user, classifier);
+        var trainer = new CurrentUser(org.Id, Guid.NewGuid(), grants: [PedagoraPilotPermissionCodes.Sheets.View, PedagoraPilotPermissionCodes.Skills.Evaluate]);
+        var readOnly = new CurrentUser(org.Id, Guid.NewGuid(), grants: [PedagoraPilotPermissionCodes.Sheets.View]);
+        var request = new UpdateTopicProgressCommand(enrollment.Id, theme.Id, "validated", null, new DateOnly(2026,3,1), 20, null, null, null, null, null, []);
+        await Assert.ThrowsAsync<ForbiddenApplicationException>(() => Evaluator(readOnly).Handle(request, ct));
+        await Assert.ThrowsAsync<ForbiddenApplicationException>(() => Evaluator(student).Handle(request, ct));
+        await Assert.ThrowsAsync<ForbiddenApplicationException>(() => Evaluator(otherTenant).Handle(request, ct));
+        await Assert.ThrowsAsync<ForbiddenApplicationException>(() => Evaluator(trainer).Handle(request with { Status = "not_started" }, ct));
+        var rework = await Evaluator(trainer).Handle(request with { Status = "rework", Improvements = "QA revise" }, ct);
+        Assert.Equal("rework", rework.Status);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var validated = await Evaluator(trainer).Handle(request, ct);
         Assert.Equal("validated", validated.Status);
         Assert.Equal(before, validated.DocumentaryClassification);
         await db.SaveChangesAsync();
@@ -117,7 +129,7 @@ public sealed class TopicDocumentaryClassificationIntegrationTests(PostgresFixtu
         Assert.Empty(db.ChangeTracker.Entries());
     }
 
-    private sealed class CurrentUser(Guid organizationId, Guid userId, bool student = false) : ICurrentUser
+    private sealed class CurrentUser(Guid organizationId, Guid userId, bool student = false, string[]? grants = null) : ICurrentUser
     {
         public bool IsAuthenticated => true;
         public Guid? UserId => userId;
@@ -130,7 +142,7 @@ public sealed class TopicDocumentaryClassificationIntegrationTests(PostgresFixtu
         public bool IsPlatformAdministrator => false;
         public IReadOnlyCollection<ContextualScopeAssignment> ContextualScopes => [];
         public bool HasContextualScopeRestrictions => false;
-        public bool HasPermission(string permission) => true;
+        public bool HasPermission(string permission) => grants is null || grants.Contains(permission, StringComparer.OrdinalIgnoreCase);
         public bool CanViewSite(Guid siteId) => true;
         public bool CanManageSite(Guid siteId) => !student;
         public bool CanViewProgram(Guid siteId, Guid programId) => true;

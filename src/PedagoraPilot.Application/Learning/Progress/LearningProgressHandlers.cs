@@ -14,6 +14,7 @@ using PedagoraPilot.Domain.Training;
 using PedagoraPilot.Domain.Training.Delivery;
 using PedagoraPilot.Application.Training.Learners;
 using PedagoraPilot.Application.Learning.Documentary;
+using PedagoraPilot.Security.Contracts;
 
 namespace PedagoraPilot.Application.Learning.Progress;
 internal static class LearningProgressDtoFactory
@@ -470,6 +471,11 @@ public sealed class UpdateTopicProgressCommandHandler(IEnrollmentRepository enro
 {
     public async Task<LearnerTopicProgressDto> Handle(UpdateTopicProgressCommand r, CancellationToken ct)
     {
+        var managesSheets = current.HasPermission(PedagoraPilotPermissionCodes.Sheets.Manage);
+        var evaluatesSheets = current.HasPermission(PedagoraPilotPermissionCodes.Sheets.View)
+            && current.HasPermission(PedagoraPilotPermissionCodes.Skills.Evaluate);
+        if (!current.IsAuthenticated || LearnerSelfAccess.Applies(current) || (!managesSheets && !evaluatesSheets))
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         var enrollment = await enrollments.GetByIdAsync(r.EnrollmentId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.EnrollmentNotFound);
         TenantScope.Ensure(current, enrollment.OrganizationId);
         var cohort = await cohorts.GetByIdAsync(enrollment.CohortId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.CohortNotFound);
@@ -477,8 +483,10 @@ public sealed class UpdateTopicProgressCommandHandler(IEnrollmentRepository enro
         var topic = await topics.GetByIdAsync(r.TopicId, false, ct) ?? throw new NotFoundApplicationException(ErrorKeys.PedagogicalTopicNotFound);
         if (topic.ReferentialVersionId != cohort.ReferentialVersionId)
             throw new ConflictApplicationException(ErrorKeys.TopicReferentialMismatch);
-        if (!LearningProgressDtoFactory.TryParseTopicStatus(r.Status, out var status))
+        if (!LearningProgressDtoFactory.TryParseTopicStatus(r.Status, out var status) || !Enum.IsDefined(status))
             throw new ValidationApplicationException(ErrorKeys.TopicStatusInvalid);
+        if (!managesSheets && status is not (TopicProgressStatus.Validated or TopicProgressStatus.Rework))
+            throw new ForbiddenApplicationException(ErrorKeys.Forbidden);
         var criteria = new List<(string Code, TopicEvaluationLevel Level)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var criterion in r.EvaluationCriteria ?? [])
@@ -503,7 +511,7 @@ public sealed class UpdateTopicProgressCommandHandler(IEnrollmentRepository enro
         // The evaluator identity comes from the authenticated token, never from the request body.
         entity.Update(
             status,
-            r.PreparationDate,
+            managesSheets ? r.PreparationDate : entity.PreparationDate,
             r.PresentationDate,
             r.PresentationDurationMinutes,
             current.DisplayName ?? current.Email,

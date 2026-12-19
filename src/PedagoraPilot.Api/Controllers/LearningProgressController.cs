@@ -60,7 +60,7 @@ public sealed class LearningProgressController(IMediator mediator) : ControllerB
     [HasPermission(PedagoraPilotPermissionCodes.Sheets.View)]
     public Task<IReadOnlyCollection<LearnerTopicProgressDto>> GetLearnerTopics(Guid enrollmentId, CancellationToken ct) => mediator.Send(new GetLearnerTopicsQuery(new EnrollmentId(enrollmentId)), ct);
     [HttpPut("enrollments/{enrollmentId:guid}/topics/{topicId:guid}")]
-    [HasPermission(PedagoraPilotPermissionCodes.Sheets.Manage)]
+    // The command enforces the narrowly scoped management OR evaluation grant.
     public Task<LearnerTopicProgressDto> UpdateTopic(Guid enrollmentId, Guid topicId, [FromBody] UpdateTopicProgressRequest request, CancellationToken ct) => mediator.Send(new UpdateTopicProgressCommand(new EnrollmentId(enrollmentId), new PedagogicalTopicId(topicId), request.Status, request.PreparationDate, request.PresentationDate, request.PresentationDurationMinutes, request.EvaluatorDisplayName, request.PositivePoints, request.Improvements, request.Comment, request.NextObjective, request.EvaluationCriteria), ct);
     [HttpPut("enrollments/{enrollmentId:guid}/topics/{topicId:guid}/preparation")]
     [HasPermission(PedagoraPilotPermissionCodes.Sheets.View)]
